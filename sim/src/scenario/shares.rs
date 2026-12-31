@@ -86,7 +86,7 @@ pub(super) fn even_out(world: &mut World, map: &GameMap, resource: ResourceType)
                 }
             }
             if resource == ResourceType::Wood
-                && map.geography() == shared::Geography::Varied
+                && map.geography() != shared::Geography::Original
                 && short(&have) > 0
                 && small_grove(world, map, &regions, start, &candidates, &mut rng)
             {
@@ -346,8 +346,7 @@ mod tests {
                 ..SkirmishSetup::against_ai(7, AiDifficulty::Hard)
             };
             let (runtime, _) = SimRuntime::start_match(20, seed, &setup);
-            // By every start its own grove and the first of its peaks, and
-            // nothing else.
+            // Only the start's own grove and ridge belong here.
             for &(sx, sz) in runtime.map().starts() {
                 let near = |what: ResourceType, reach: f32| {
                     let near = |node: &&shared::MapNode| {
@@ -358,7 +357,16 @@ mod tests {
                 };
                 let grove = near(ResourceType::Wood, START_CLEARING - 6.0);
                 assert_eq!(grove, super::super::START_FOREST, "{kind:?}");
-                assert_eq!(near(ResourceType::Stone, BORDER_RADIUS), 1, "{kind:?}");
+                assert_eq!(
+                    near(ResourceType::Stone, shared::CITY_RADIUS),
+                    1,
+                    "{kind:?}"
+                );
+                assert_eq!(
+                    near(ResourceType::Stone, BORDER_RADIUS),
+                    super::super::START_MOUNTAIN,
+                    "{kind:?}"
+                );
             }
         }
     }

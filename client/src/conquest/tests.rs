@@ -479,7 +479,7 @@ fn an_older_checkpoint_keeps_its_geography_and_regains_the_campaign_limits() {
     world.play(Order::Attack).unwrap();
     let run = world.run.as_ref().unwrap();
     let mut plan = run.pending().unwrap();
-    assert_eq!(plan.setup.geography, shared::Geography::Varied);
+    assert_eq!(plan.setup.geography, shared::Geography::CURRENT);
     plan.setup.geography = shared::Geography::Original;
     let sim = plan.start(DEFAULT_TICK_RATE).unwrap().save().unwrap();
     // Earlier checkpoints omitted ruins and both new fields from each setup.

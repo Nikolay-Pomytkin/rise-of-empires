@@ -1,4 +1,4 @@
-//! A grove near each capital and a ridge straddling the outer border.
+//! A grove near each capital and a ridge straddling the city limit.
 //! Both must have room for a fully staffed workplace on the town side.
 
 use super::{
@@ -8,7 +8,7 @@ use super::{
 use bevy_ecs::world::World;
 use shared::{
     claim_nodes, distance, footprint_tiles, squares_overlap, BuildingDef, BuildingType, EntityId,
-    GameMap, MapKind, Placement, ResourceType, Terrain, BORDER_RADIUS,
+    GameMap, Geography, MapKind, Placement, ResourceType, Terrain, BORDER_RADIUS, CITY_RADIUS,
 };
 
 type Point = (f32, f32);
@@ -55,10 +55,18 @@ fn bearing(i: usize) -> Point {
     }
 }
 
-/// Lay one foothill just inside the explored tiles and the rest of the
+// Saves and replays regenerate the resources from their recorded geography.
+fn ridge_radius(map: &GameMap) -> f32 {
+    match map.geography() {
+        Geography::Original | Geography::Varied => BORDER_RADIUS,
+        Geography::CityMines => CITY_RADIUS,
+    }
+}
+
+/// Lay one foothill just inside the ring and the rest of the
 /// range across the boundary. Stagger the back row to leave a valley
 /// for the mine on the home side. Mirror and jitter each range.
-fn ridge(start: Point, direction: Point, rng: &mut SplitMix) -> Vec<Point> {
+fn ridge(start: Point, direction: Point, radius: f32, rng: &mut SplitMix) -> Vec<Point> {
     let len = distance(0., 0., direction.0, direction.1);
     let (ux, uz) = (direction.0 / len, direction.1 / len);
     let side = if rng.next() & 1 == 0 { 1. } else { -1. };
@@ -74,7 +82,7 @@ fn ridge(start: Point, direction: Point, rng: &mut SplitMix) -> Vec<Point> {
     ];
     rows.into_iter()
         .map(|(depth, along)| {
-            let r = BORDER_RADIUS + depth + 0.6 * jitter();
+            let r = radius + depth + 0.6 * jitter();
             let t = side * (along + 0.9 * jitter());
             (start.0 + r * ux - t * uz, start.1 + r * uz + t * ux)
         })
@@ -110,7 +118,7 @@ fn choose(
             continue;
         }
         let mut nodes = if quarry {
-            ridge(start, (dx, dz), rng)
+            ridge(start, (dx, dz), ridge_radius(map), rng)
         } else {
             let mut trees = forest_offsets(rng, START_FOREST);
             let n = trees.len() as f32;
@@ -143,7 +151,7 @@ fn choose(
         // the deposits never use up a shoreline suited to a dockyard.
         let room = nodes.len() == size && nodes.iter().all(|p| dry(p, 3));
         let scale = if quarry {
-            (BORDER_RADIUS - 2.) / distance(0., 0., dx, dz)
+            (ridge_radius(map) - 2.) / distance(0., 0., dx, dz)
         } else {
             1.
         };
@@ -191,10 +199,13 @@ fn full_crew(
             let x = centre.0.round() + dx as f32;
             let z = centre.1.round() + dz as f32;
             let valid = if quarry {
-                footprint_tiles(workplace.footprint, x, z).all(|(u, v)| {
-                    distance(start.0, start.1, u as f32, v as f32) <= BORDER_RADIUS
-                        && map.terrain(u, v) == Terrain::Land
-                })
+                // A city counts the building centre. The whole footprint
+                // still needs dry, owned ground.
+                distance(start.0, start.1, x, z) <= ridge_radius(map)
+                    && footprint_tiles(workplace.footprint, x, z).all(|(u, v)| {
+                        distance(start.0, start.1, u as f32, v as f32) <= BORDER_RADIUS
+                            && map.terrain(u, v) == Terrain::Land
+                    })
             } else {
                 (5.5..=10.5).contains(&distance(start.0, start.1, x, z))
             };
@@ -242,7 +253,7 @@ mod tests {
         let mut pairs = BTreeSet::new();
         for kind in MapKind::CHOICES {
             for opening in [Opening::Inland, Opening::Waterside] {
-                let map = GameMap::generate_with_opening(kind, 7, 256, 8, opening);
+                let map = GameMap::lay_out(kind, 7, 256, 8, opening, true);
                 for (seat, &start) in map.starts().iter().enumerate() {
                     let mut rng = SplitMix(map.terrain_digest() ^ seat as u64);
                     let (a, peaks) = choose(&map, start, mine, None, &mut rng);
@@ -252,10 +263,10 @@ mod tests {
                     assert_eq!(peaks.len(), START_MOUNTAIN);
                     assert_eq!(trees.len(), START_FOREST);
                     let radius = |&(x, z): &Point| distance(start.0, start.1, x, z);
-                    assert!(
-                        (BORDER_RADIUS - 2.0..=BORDER_RADIUS - 0.5).contains(&radius(&peaks[0]))
-                    );
-                    assert!(peaks[1..].iter().all(|p| radius(p) > BORDER_RADIUS + 1.));
+                    assert!((CITY_RADIUS - 2.0..CITY_RADIUS).contains(&radius(&peaks[0])));
+                    assert!(peaks[1..]
+                        .iter()
+                        .all(|p| (CITY_RADIUS + 1.0..CITY_RADIUS + 5.0).contains(&radius(p))));
                     assert!(trees.iter().all(|p| (7.25..=14.75).contains(&radius(p))));
                     for (nodes, kind) in
                         [(&peaks, ResourceType::Stone), (&trees, ResourceType::Wood)]

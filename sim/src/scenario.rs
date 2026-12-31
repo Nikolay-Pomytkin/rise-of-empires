@@ -104,7 +104,7 @@ pub fn spawn_skirmish(world: &mut World) -> SkirmishLayout {
 /// water (spawned last, so everything else keeps its ids).
 ///
 /// Every base is the same: a finished town center, three citizens, and a
-/// forest inside its borders and a mountain straddling the edge. Players must
+/// nearby forest and a mountain along the city limit. Players must
 /// already exist on [`SimWorld`], and the map should have a start for each
 /// of them ([`shared::GameMap::generate_for_players`]).
 pub fn spawn_bases(world: &mut World, players: &[PlayerId]) -> Vec<SkirmishLayout> {
@@ -644,8 +644,26 @@ fn scatter_rares(world: &mut World, map: &GameMap) {
             }
             let rare = pool[(rng.next() % pool.len() as u64) as usize];
             let start = (rng.next() % 8) as usize;
-            for ((dx, dz), r) in round_a_start(map, start, START_RARE_REACH) {
-                let (x, z) = ((sx + dx as f32 * r).round(), (sz + dz as f32 * r).round());
+            // A city ridge can fill the last free compass bearing on a
+            // narrow coast. Try the usual sites first, then step sideways
+            // along the same ring without relaxing the clearance rules.
+            let shifts: &[f32] = if map.geography() == shared::Geography::CityMines
+                && map.kind() != shared::MapKind::Open
+            {
+                &[0., 4., -4., 2., -2., 6., -6.]
+            } else {
+                &[0.]
+            };
+            let sites = shifts.iter().flat_map(|&shift| {
+                round_a_start(map, start, START_RARE_REACH).map(move |((dx, dz), r)| {
+                    let (dx, dz) = (dx as f32, dz as f32);
+                    (
+                        (sx + dx * r - dz * shift).round(),
+                        (sz + dz * r + dx * shift).round(),
+                    )
+                })
+            });
+            for (x, z) in sites {
                 if open(&taken, x, z) {
                     taken.push((x, z));
                     spawn_rare(world, rare, x, z);
