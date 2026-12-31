@@ -8,7 +8,7 @@ use bevy_egui::egui::{self, pos2, vec2, Color32, Pos2, Rect, Sense, Stroke, Stro
 use shared::EmpireId;
 use sim::conquest::{Board, Landmark, Position};
 
-use super::routes::Routes;
+use super::{routes::Routes, Order, Pick};
 use crate::ui::theme::{self, palette::*};
 use chart::{region, world};
 
@@ -42,6 +42,8 @@ pub(super) enum Layer {
 #[derive(Default)]
 pub(super) struct Atlas {
     view: View,
+    // Only a press on a friendly piece can turn a map drag into an order preview.
+    pressed_army: Option<&'static str>,
     // Wonders is a world overview. Keep the local camera until the player
     // deliberately navigates the overview or a new turn moves the focus.
     return_view: Option<View>,
@@ -147,6 +149,25 @@ impl Pin {
     fn important(&self) -> bool {
         self.selected || self.source || self.adjacent || self.home
     }
+
+    fn hit_piece(&self, point: Pos2) -> bool {
+        self.at.distance(point) <= (self.radius + 3.).max(10.) || self.bounds().contains(point)
+    }
+
+    fn rider(&self) -> Pos2 {
+        self.at + vec2(23., -8.) * self.detail
+    }
+
+    fn hit_army(&self, point: Pos2) -> bool {
+        self.home
+            && self.army
+            && if self.detail > 0. {
+                Rect::from_center_size(self.rider(), Vec2::splat(46. * self.detail + 6.))
+                    .contains(point)
+            } else {
+                self.hit_piece(point)
+            }
+    }
 }
 
 /// One camera for an entire campaign. The parent owns selection and turn state.
@@ -183,6 +204,7 @@ impl Atlas {
     }
 
     pub(super) fn focus(&mut self, province: &str) {
+        self.pressed_army = None;
         if let Some(region) = region(province) {
             self.return_view = None;
             self.view.center = region.pin;
@@ -204,7 +226,7 @@ impl Atlas {
         fortified: impl Fn(&str) -> bool,
         instant_turns: bool,
         replay: Option<&playback::Frame>,
-    ) -> Option<String> {
+    ) -> Option<Order> {
         if rect.width() < 40. || rect.height() < 40. {
             return None;
         }
@@ -229,9 +251,25 @@ impl Atlas {
             .filter(|r| r.right() + 8. < layers.left());
         let reserved = if can_switch { nav.union(layers) } else { nav };
         let map = ui.interact(rect, ui.id().with("atlas"), Sense::click_and_drag());
+        let can_pick = map.enabled() && layer.is_some() && !options.pending && replay.is_none();
+        let pressed = can_pick
+            && map.is_pointer_button_down_on()
+            && ui.input(|i| i.pointer.primary_pressed());
+        let released = map.drag_stopped_by(egui::PointerButton::Primary);
+        if !can_pick || pressed || !(map.is_pointer_button_down_on() || released || map.clicked()) {
+            self.pressed_army = None;
+        }
+        let army_drag = self.pressed_army.is_some() && self.pressed_army == source;
         let pointer = map
             .hover_pos()
-            .filter(|_| replay.is_none())
+            .or_else(|| {
+                if released && army_drag {
+                    map.interact_pointer_pos()
+                } else {
+                    None
+                }
+            })
+            .filter(|pt| replay.is_none() && rect.contains(*pt))
             .filter(|pt| !reserved.contains(*pt) && !income.is_some_and(|r| r.contains(*pt)));
         if let Some(pt) = pointer {
             let factor = ui.input(|i| (i.smooth_scroll_delta().y * 0.0035).exp() * i.zoom_delta());
@@ -240,7 +278,7 @@ impl Atlas {
                 self.view.zoom_at(rect, pt, factor);
             }
         }
-        if replay.is_none() && map.dragged() {
+        if replay.is_none() && map.dragged() && !army_drag {
             self.view.center -= map.drag_delta() / self.view.projection(rect).scale;
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
         }
@@ -314,14 +352,18 @@ impl Atlas {
         // Keep hit targets stable while hovering. Hover only changes paint and can add
         // a callout for an otherwise unlabelled pin.
         let labels = symbols::layout(ui, board, &pins, rect, reserved, income, projection.scale);
-        let hover = pointer.filter(|_| !map.dragged()).and_then(|pt| {
-            labels
-                .iter()
-                .find(|label| label.rect.contains(pt))
-                .map(|label| label.index)
-                .or_else(|| hit(projection, &pins, pt))
-        });
-        if hover.is_some() {
+        let hover = pointer
+            .filter(|_| !map.dragged() || army_drag)
+            .and_then(|pt| {
+                labels
+                    .iter()
+                    .find(|label| label.rect.contains(pt))
+                    .map(|label| label.index)
+                    .or_else(|| hit(projection, &pins, pt))
+            });
+        if army_drag {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        } else if hover.is_some() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         } else if pointer.is_some() && !map.dragged() && self.view.zoom > 1. {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
@@ -339,13 +381,17 @@ impl Atlas {
                 (!instant_turns).then(|| map.id.with("wash")),
             );
         }
-        let target = hover
-            .map(|i| pins[i].region.id.as_str())
-            .filter(|id| options.reaches(id))
-            .or(selected);
+        // A province picked for inspection must never pin a stale hover preview.
+        let target = if options.pending {
+            selected
+        } else {
+            hover
+                .filter(|&i| pins[i].adjacent)
+                .map(|i| pins[i].region.id.as_str())
+        };
         if let Some(frame) = replay {
             frame.route(&p, projection, board);
-        } else {
+        } else if let Some(target) = target {
             chart::orders(&p, projection, board, options, target, self.pieces);
         }
         for label in &labels {
@@ -456,8 +502,22 @@ impl Atlas {
             self.navigation(ui, &p, rect, nav, position, human);
         }
         p.rect_stroke(rect, 2, Stroke::new(1., GOLD_DIM), StrokeKind::Inside);
-        if map.clicked() {
-            return hover.map(|i| pins[i].region.id.clone());
+        if released && army_drag {
+            self.pressed_army = None;
+            return target.map(|id| Order::Select(id.to_owned(), Pick::Province));
+        }
+        let clicked = map.clicked() && self.pressed_army.take().is_none();
+        if pressed || clicked {
+            let pin = &pins[hover?];
+            if can_pick && pin.hit_army(pointer?) {
+                // Select on press so the ordinary order queue has built the
+                // forecasts by the first frame of a drag.
+                self.pressed_army = pressed.then_some(pin.region.id.as_str());
+                return Some(Order::Select(pin.region.id.clone(), Pick::Army));
+            }
+            if clicked {
+                return Some(Order::Select(pin.region.id.clone(), Pick::Province));
+            }
         }
         None
     }
@@ -539,9 +599,7 @@ fn hit(proj: Projection, pins: &[Pin], point: Pos2) -> Option<usize> {
     let closest = pins
         .iter()
         .enumerate()
-        .filter(|(_, pin)| {
-            pin.at.distance(point) <= (pin.radius + 3.).max(10.) || pin.bounds().contains(point)
-        })
+        .filter(|(_, pin)| pin.hit_piece(point))
         .min_by(|(_, a), (_, b)| a.at.distance_sq(point).total_cmp(&b.at.distance_sq(point)));
     closest.map(|(i, _)| i).or_else(|| {
         let at = proj.inverse(point);
@@ -589,6 +647,118 @@ mod tests {
         assert!((projection.inverse(rect.max).y - WORLD.y).abs() < 0.001);
         view.zoom_at(rect, rect.center(), 0.01);
         assert_eq!(view.center, View::default().center);
+    }
+
+    #[test]
+    fn only_an_army_press_previews_one_curved_route_under_the_pointer() {
+        use crate::conquest::World;
+        let mut game = World::new(&sim::load_empire_data(), Vec::new()).unwrap();
+        let ruler = game
+            .new_game
+            .rulers
+            .iter()
+            .position(|r| r.empire.0 == "russians")
+            .unwrap();
+        game.choose(ruler);
+        game.play(Order::Start).unwrap();
+        game.atlas.pieces = Some(egui::TextureId::User(1));
+        let ctx = egui::Context::default();
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(1200., 630.));
+        let projection = game.atlas.view.projection(rect);
+        let at = |id| projection.project(region(id).unwrap().pin);
+        let from = at("russia");
+        let detail = projection.scale / 4.6;
+        let town = from + vec2(-16., -3.) * detail;
+        let rider = from + vec2(23., -8.) * detail;
+        let north = at("north");
+        let danube = at("danube");
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let frame = |game: &mut World, events, expected: Option<Pos2>| {
+            let mut order = None;
+            let c = &game.run.as_ref().unwrap().campaign;
+            let output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(rect),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    order = game.atlas.show(
+                        ui,
+                        rect,
+                        &game.board,
+                        &c.position,
+                        &c.human,
+                        game.source.as_deref(),
+                        Some(&game.selected),
+                        &game.routes,
+                        |id| c.fortified(id),
+                        false,
+                        None,
+                    );
+                },
+            );
+            // Each route has one continuous dark stroke beneath its ink.
+            let routes: Vec<_> = output
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Path(path) if path.stroke.width > 4. && path.points.len() > 10 => {
+                        Some(&path.points)
+                    }
+                    _ => None,
+                })
+                .collect();
+            if let Some(to) = expected {
+                assert_eq!(routes.len(), 1);
+                let points = routes[0];
+                assert!(points[0].distance(from) < 0.01);
+                assert!(points.last().unwrap().distance(to) < 0.01);
+                assert!(points[points.len() / 2].distance(from.lerp(to, 0.5)) > 5.);
+            } else {
+                assert!(routes.is_empty());
+            }
+            output.drop_without_applying_deltas();
+            if let Some(Order::Select(id, pick)) = order {
+                game.select(id, pick);
+            }
+        };
+        frame(&mut game, vec![], None);
+        frame(&mut game, vec![Event::PointerMoved(north)], None);
+        frame(&mut game, vec![Event::PointerMoved(town)], None);
+        frame(&mut game, vec![button(town, true)], None);
+        frame(&mut game, vec![button(town, false)], None);
+        assert!(game.source.is_none());
+        frame(&mut game, vec![Event::PointerMoved(rider)], None);
+        frame(&mut game, vec![button(rider, true)], None);
+        frame(&mut game, vec![button(rider, false)], None);
+        assert_eq!(game.source.as_deref(), Some("russia"));
+        frame(&mut game, vec![Event::PointerMoved(north)], Some(north));
+        frame(&mut game, vec![Event::PointerMoved(at("rhine"))], None);
+        frame(&mut game, vec![Event::PointerMoved(danube)], Some(danube));
+        frame(&mut game, vec![button(danube, true)], Some(danube));
+        frame(&mut game, vec![button(danube, false)], Some(danube));
+        assert_eq!(game.selected, "danube");
+        frame(&mut game, vec![Event::PointerGone], None);
+
+        // Dropping the piece only inspects the order. Dragging the town pans.
+        let camera = game.atlas.camera();
+        frame(&mut game, vec![Event::PointerMoved(rider)], None);
+        frame(&mut game, vec![button(rider, true)], None);
+        frame(&mut game, vec![Event::PointerMoved(north)], Some(north));
+        frame(&mut game, vec![button(north, false)], Some(north));
+        assert_eq!(game.selected, "north");
+        assert!(!game.run.as_ref().unwrap().campaign.attack_used());
+        assert_eq!(game.atlas.camera(), camera);
+        frame(&mut game, vec![Event::PointerMoved(town)], None);
+        frame(&mut game, vec![button(town, true)], None);
+        frame(&mut game, vec![Event::PointerMoved(north)], None);
+        assert_ne!(game.atlas.camera(), camera);
     }
 
     #[test]
@@ -657,7 +827,10 @@ mod tests {
         frame(&mut atlas, vec![]);
         for id in ["gaul", "italy", "rhine", "korea", "japan"] {
             let pt = atlas.view.projection(rect).project(region(id).unwrap().pin);
-            assert_eq!(click(&mut atlas, pt).as_deref(), Some(id));
+            assert_eq!(
+                click(&mut atlas, pt),
+                Some(Order::Select(id.into(), Pick::Province))
+            );
         }
         assert!(click(&mut atlas, pos2(40., 300.)).is_none());
         let center = controls(rect).min + vec2(114., 18.);
@@ -668,7 +841,10 @@ mod tests {
             .view
             .projection(rect)
             .project(region("gaul").unwrap().pin);
-        assert_eq!(click(&mut atlas, at).as_deref(), Some("gaul"));
+        assert_eq!(
+            click(&mut atlas, at),
+            Some(Order::Select("gaul".into(), Pick::Province))
+        );
         assert!(click(&mut atlas, center - vec2(32., 0.)).is_none());
         assert_eq!(atlas.view.zoom, 1.);
     }

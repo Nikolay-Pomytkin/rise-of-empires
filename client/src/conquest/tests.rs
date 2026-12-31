@@ -12,6 +12,7 @@ fn roman() -> World {
         .unwrap();
     world.choose(caesar);
     world.play(Order::Start).unwrap();
+    world.select("italy".into(), Pick::Army);
     world
 }
 
@@ -75,7 +76,7 @@ fn orders_report_once_without_tracking_previews_or_replaying_rewards() {
     assert!(world.play(Order::Recruit).is_err());
     assert!(world.play(Order::Move).is_err());
     assert!(world.play(Order::Attack).is_err());
-    world.select("canada".into(), true);
+    world.select("canada".into(), Pick::Focus);
     assert!(world.usage.is_empty());
     world.play(Order::Attack).unwrap();
     assert_eq!(
@@ -84,7 +85,8 @@ fn orders_report_once_without_tracking_previews_or_replaying_rewards() {
     );
     assert!(world.play(Order::Attack).is_err());
     let run = world.run.clone().unwrap();
-    world.select("britain".into(), false);
+    world.select("canada".into(), Pick::Army);
+    world.select("britain".into(), Pick::Province);
     world.play(Order::Move).unwrap();
     assert_eq!(
         game.take_usage(true, true),
@@ -94,7 +96,8 @@ fn orders_report_once_without_tracking_previews_or_replaying_rewards() {
     assert_eq!(game.take_usage(true, true), [(Resumed, 1)]);
     assert!(game.take_usage(true, true).is_empty());
     let world = game.world.as_mut().unwrap();
-    world.select("britain".into(), false);
+    world.select("canada".into(), Pick::Army);
+    world.select("britain".into(), Pick::Province);
     world.play(Order::Move).unwrap();
     assert_eq!(game.take_usage(true, true), [(FirstOrderAfterResume, 1)]);
     game.world.as_mut().unwrap().play(Order::End).unwrap();
@@ -110,7 +113,7 @@ fn a_pending_attack_counts_as_an_order_but_resuming_it_does_not_repeat_it() {
     };
     assert_eq!(game.take_usage(true, true), [(Historical, 1)]);
     let world = game.world.as_mut().unwrap();
-    world.select("gaul".into(), true);
+    world.select("gaul".into(), Pick::Focus);
     world.play(Order::Attack).unwrap();
     let run = world.run.clone().unwrap();
     assert!(run.campaign.pending().is_some());
@@ -216,7 +219,7 @@ fn playing_skipping_and_reopening_the_same_turn_keep_the_same_reward() {
     let mut instant = british();
     instant.instant_turns = true;
     for w in [&mut world, &mut instant] {
-        w.select("canada".into(), true);
+        w.select("canada".into(), Pick::Focus);
         w.play(Order::Attack).unwrap();
     }
     assert!(instant.playback.is_none());
@@ -267,6 +270,7 @@ fn british() -> World {
         .unwrap();
     world.choose(ruler);
     world.play(Order::Start).unwrap();
+    world.select("britain".into(), Pick::Army);
     world
 }
 
@@ -314,6 +318,10 @@ fn every_ruler_has_a_matching_capital_and_a_playable_opening() {
             world.choose(index);
             let at = world.selected.clone();
             world.play(Order::Start).unwrap();
+            assert_eq!(world.selected, at);
+            assert!(world.source.is_none());
+            assert!(world.routes.attacks.is_empty() && world.routes.moves.is_empty());
+            world.select(at.clone(), Pick::Army);
             assert_eq!(world.source.as_deref(), Some(at.as_str()));
             let run = world.run.as_ref().unwrap();
             assert_eq!(run.campaign.position, world.new_game.preview);
@@ -354,7 +362,7 @@ fn every_ruler_has_a_matching_capital_and_a_playable_opening() {
 fn expedition_resume_and_result_follow_the_actual_local_player_once() {
     for won in [false, true] {
         let mut world = roman();
-        world.select("gaul".into(), true);
+        world.select("gaul".into(), Pick::Focus);
         assert_eq!(world.source.as_deref(), Some("italy"));
         world.play(Order::Attack).unwrap();
         let run = world.run.as_ref().unwrap().clone();
@@ -416,8 +424,10 @@ fn expedition_resume_and_result_follow_the_actual_local_player_once() {
         assert!(c.attack_used());
         assert!(world.routes.attacks.is_empty());
         if won {
+            assert!(world.source.is_none());
+            world.select("gaul".into(), Pick::Army);
             assert_eq!(world.routes.moves["italy"], ["gaul", "italy"]);
-            world.select("italy".into(), false);
+            world.select("italy".into(), Pick::Province);
             world.play(Order::Move).unwrap();
             assert!(world.routes.moves.is_empty());
             assert!(world.routes.attacks.is_empty());
@@ -436,7 +446,7 @@ fn expedition_resume_and_result_follow_the_actual_local_player_once() {
 fn a_final_missile_in_a_checkpoint_returns_a_draw_to_the_board_once() {
     let mut world = roman();
     world.run.as_mut().unwrap().campaign.completed_turns = 21;
-    world.select("gaul".into(), true);
+    world.select("gaul".into(), Pick::Focus);
     world.play(Order::Attack).unwrap();
     let run = world.run.as_ref().unwrap();
     let position = run.campaign.position.clone();
@@ -475,7 +485,7 @@ fn a_final_missile_in_a_checkpoint_returns_a_draw_to_the_board_once() {
 fn an_older_checkpoint_keeps_its_geography_and_regains_the_campaign_limits() {
     let mut world = roman();
     world.run.as_mut().unwrap().campaign.completed_turns = 6;
-    world.select("gaul".into(), true);
+    world.select("gaul".into(), Pick::Focus);
     world.play(Order::Attack).unwrap();
     let run = world.run.as_ref().unwrap();
     let mut plan = run.pending().unwrap();
@@ -768,10 +778,17 @@ fn play_from_chart(width: f32, height: f32) {
     assert_eq!(click(&mut world, "Routes"), Some(Order::Routes));
     world.destinations = true;
     assert_eq!(
-        click(&mut world, "Gaul  ·  Capital"),
-        Some(Order::Select("gaul".into(), true))
+        click(&mut world, "Army in Italy"),
+        Some(Order::Select("italy".into(), Pick::Focus))
     );
-    world.select("gaul".into(), true);
+    world.select("italy".into(), Pick::Focus);
+    assert_eq!(click(&mut world, "Routes"), Some(Order::Routes));
+    world.destinations = true;
+    assert_eq!(
+        click(&mut world, "Gaul  ·  Capital"),
+        Some(Order::Select("gaul".into(), Pick::Focus))
+    );
+    world.select("gaul".into(), Pick::Focus);
     assert_eq!(click(&mut world, "End turn"), Some(Order::End));
     assert_eq!(click(&mut world, "Fight for Gaul"), Some(Order::Attack));
     world.play(Order::Attack).unwrap();
@@ -784,13 +801,14 @@ fn play_from_chart(width: f32, height: f32) {
     assert_eq!(click(&mut world, "Fight battle"), Some(Order::Fight));
 
     let mut world = british();
-    world.select("canada".into(), true);
+    world.select("canada".into(), Pick::Focus);
     world.play(Order::Attack).unwrap();
     assert_eq!(click(&mut world, "Skip"), Some(Order::Skip));
     world.playback = None;
     world.instant_turns = true;
     world.play(Order::End).unwrap();
-    world.select("east".into(), true);
+    world.select("canada".into(), Pick::Army);
+    world.select("east".into(), Pick::Focus);
     let base = world.routes.attacks["east"]
         .plan
         .as_ref()
@@ -812,10 +830,10 @@ fn play_from_chart(width: f32, height: f32) {
     world.cards_open = false;
     world.reserved = Some(card);
     assert_eq!(click(&mut world, "Remove card"), Some(Order::Reserve(None)));
-    world.select("canada".into(), true);
+    world.select("canada".into(), Pick::Focus);
     assert!(world.reserved.is_none());
     assert_eq!(world.run.as_ref().unwrap().campaign.cards(card), 1);
-    world.select("east".into(), true);
+    world.select("east".into(), Pick::Focus);
     world.reserved = Some(card);
     world.play(Order::Attack).unwrap();
     let run = world.run.as_ref().unwrap();
@@ -856,7 +874,7 @@ fn play_from_chart(width: f32, height: f32) {
 fn a_battle_borrows_the_session_and_gives_back_the_last_skirmish_options() {
     use bevy::state::app::StatesPlugin;
     let mut world = roman();
-    world.select("gaul".into(), true);
+    world.select("gaul".into(), Pick::Focus);
     world.play(Order::Attack).unwrap();
     let setup = GameSetupData {
         difficulty: AiDifficulty::Hard,
@@ -992,7 +1010,7 @@ fn restart_during_a_battle_and_after_capturing_a_capital() {
     match phase.as_str() {
         "blocked" => {
             let mut world = roman();
-            world.select("gaul".into(), true);
+            world.select("gaul".into(), Pick::Focus);
             // A regular file in place of the directory makes writes fail
             // even if the test is running as a privileged user.
             let blocker = root.join("conquest");
@@ -1004,7 +1022,7 @@ fn restart_during_a_battle_and_after_capturing_a_capital() {
         }
         "save" => {
             let mut world = roman();
-            world.select("gaul".into(), true);
+            world.select("gaul".into(), Pick::Focus);
             let loaded = world.launch_attack().unwrap().unwrap();
             let (saved, body) = archive::load("continue", &world.board).unwrap();
             assert!(body.is_none());
@@ -1045,7 +1063,8 @@ fn restart_during_a_battle_and_after_capturing_a_capital() {
             assert_eq!(world.resolve(&session).unwrap().0, Outcome::Victory);
             world.remember();
             assert!(world.warning.is_none());
-            world.select("rhine".into(), true);
+            world.select("gaul".into(), Pick::Army);
+            world.select("rhine".into(), Pick::Focus);
             world.atlas.restore_camera([714., 190., 4.5]);
             world
                 .checkpoint("slot-rhine", "Plan the next move")
@@ -1118,7 +1137,7 @@ fn a_province_upgrade_refreshes_the_map_and_the_defense_plan_after_load() {
 #[test]
 fn a_wonder_is_listed_in_the_debrief_then_in_every_subsequent_forecast() {
     let mut world = roman();
-    world.select("maghreb".into(), true);
+    world.select("maghreb".into(), Pick::Focus);
     world.play(Order::Attack).unwrap();
     let run = world.run.as_ref().unwrap();
     let plan = run.pending().unwrap();
@@ -1140,6 +1159,7 @@ fn a_wonder_is_listed_in_the_debrief_then_in_every_subsequent_forecast() {
     assert_eq!(result, Outcome::Victory);
     assert!(summary.contains("Harbours of Carthage"));
     world.play(Order::End).unwrap();
+    world.select("maghreb".into(), Pick::Army);
     assert!(!world.routes.attacks.is_empty());
     for f in world.routes.attacks.values() {
         assert!(f.battle.deployment.as_ref().unwrap().wonders[0]
@@ -1194,12 +1214,12 @@ fn completed_rome() -> World {
                 .find(|id| c.can_move(&world.board, id, from).is_ok())
                 .unwrap()
                 .clone();
-            world.select(at, false);
-            world.select(from.into(), false);
+            world.select(at, Pick::Army);
+            world.select(from.into(), Pick::Province);
             world.play(Order::Move).unwrap();
         }
-        world.select(from.into(), false);
-        world.select(to.into(), false);
+        world.select(from.into(), Pick::Army);
+        world.select(to.into(), Pick::Province);
         world.play(Order::Attack).unwrap();
         finish_battle(&mut world, Outcome::Victory);
         if world.recap.is_none() {

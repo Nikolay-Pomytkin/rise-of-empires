@@ -177,12 +177,16 @@ pub(super) fn layout(
     // Reserve the arrowhead between the army and a nearby destination.
     // In particular the Rhine's objective can otherwise cover Rome's arrow.
     if let Some(origin) = pins.iter().find(|p| p.source) {
+        let from = &origin.region.id;
         for to in pins.iter().filter(|p| p.adjacent) {
             let delta = to.at - origin.at;
-            if (65.0..320.).contains(&delta.length()) {
+            if (65.0..320.).contains(&delta.length())
+                && board.provinces()[from].routes.contains_key(&to.region.id)
+            {
+                let leg = super::chart::Leg::new(board, from, &to.region.id);
                 occupied.push(Rect::from_center_size(
-                    origin.at + delta * 0.54,
-                    Vec2::splat(18.),
+                    origin.at + leg.arrow_offset(scale),
+                    Vec2::splat(22.),
                 ));
             }
         }
@@ -378,7 +382,7 @@ pub(super) fn miniature(p: &Painter, pin: &Pin, sheet: egui::TextureId, era: u8,
             r,
             (if light { 2. } else { 1. }, rim),
         ));
-        piece(p, sheet, 11 + usize::from(era), offset(23., -8.), 46. * s);
+        piece(p, sheet, 11 + usize::from(era), pin.rider(), 46. * s);
     }
     if pin.fort || pin.bastion {
         let center = town + vec2(16., 7.) * s;
