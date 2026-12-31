@@ -31,9 +31,10 @@ A fall is an eight-frame, eight-heading clip with separate base and team layers.
 ## Check in a match
 
 - On open ground a citizen travels 2.625 tiles per second. The same distance gives the same pose at any speed. Check the transition onto a road, a turn across the heading seam and an order to work midway through a stride.
-- Pick a rider and watch a diagonal pair of hooves. When the unit embarks, only the rowing clip should remain. Siege units use the shared transport on water.
+- Pick a rider and watch a diagonal pair of hooves. When the unit embarks, only the rowing clip should remain. Check that both hands follow the handles when the rower leans back, and the blades lift at rest. Siege units use the shared transport on water.
 - Select two teams with similar dark clothing. Inspect the portrait, occlusion silhouette, selection ring and moving layers as the units pass behind a building. Repeat with the same unit type after an upgrade.
-- Compare a fishing boat at its site with a boat under way. The crests should stay at the waterline as the hull moves.
+- Compare a fishing boat at its site with a boat under way. The crests should stay at the waterline as the hull moves. Turn the Industrial boat through all eight headings and check that its floats stay connected to the net.
+- Watch an Armoured Car reverse while firing. Both flashes should be visible before its wheels resume turning. The Churruca and Yamato fire their forward guns in the same sequence.
 - On a crowded shore, verify that the front rank stops and the following units settle behind it. A road or leader bonus still multiplies the base speed.
 
 ## Scope

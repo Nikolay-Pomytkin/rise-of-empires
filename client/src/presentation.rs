@@ -1407,6 +1407,8 @@ fn animate_citizen(
     throw: Option<strikes::Pose>,
     dt: f32,
 ) -> Option<worksite::Impact> {
+    use shared::SignatureArt::{Churruca, Yamato};
+
     let previous_job = citizen.job.take();
     let looks = citizen.looks(art)?;
     let hit = if entity.combat.is_some() || citizen.attacks.active() {
@@ -1421,7 +1423,7 @@ fn animate_citizen(
     let mut pose = throw
         .filter(|_| !on_water && looks.anim(CitizenAnim::Attack).frames == siege::FRAMES)
         .unwrap_or(ordinary);
-    if citizen.look == UnitLook::Signature(shared::SignatureArt::Churruca) {
+    if watercraft(citizen.kind) && looks.has(CitizenAnim::Attack) {
         pose = naval::broadside(
             citizen,
             looks.anim(CitizenAnim::Attack),
@@ -1429,6 +1431,7 @@ fn animate_citizen(
             entity.id,
             shown,
             live,
+            pose,
         );
     }
     let strikes::Pose {
@@ -1500,17 +1503,10 @@ fn animate_citizen(
     }
     let moving = citizen.still_for < 0.15;
 
-    let ride = if mounted && walk.is_some_and(|sheet| sheet.here) {
-        foe.and_then(|enemy| {
-            land_motion::mounted_step(
-                citizen,
-                sample,
-                step.dot(enemy - shown),
-                &pose,
-                looks.anim(CitizenAnim::Attack),
-                dt,
-            )
-        })
+    let firing =
+        mounted && land_motion::mounted_firing(citizen, &pose, looks.anim(CitizenAnim::Attack), dt);
+    let ride = if mounted && !firing && walk.is_some_and(|sheet| sheet.here) {
+        foe.and_then(|enemy| land_motion::mounted_step(citizen, sample, step.dot(enemy - shown)))
     } else {
         None
     };
@@ -1518,17 +1514,17 @@ fn animate_citizen(
     // Keep the armoured car braced through both muzzle flashes. Once it
     // starts reversing, keep the same wheel pose across brief gaps.
     let rolling = roll.is_some() && (stepping || moving && citizen.anim == CitizenAnim::Walk);
-    let burst = rolling
-        && citizen.kind == UnitType::MountedArcher
-        && citizen.anim == CitizenAnim::Attack
-        && (citizen.clock + dt) * looks.anim(CitizenAnim::Attack).fps < 2.;
     let incoming = if stepping {
         citizen.heading
     } else {
         last_heading
     };
     let mut anim = match citizen.kind {
-        _ if rolling && !struck && !burst => CitizenAnim::Walk,
+        _ if firing && !struck && citizen.look == UnitLook::Era(4) => {
+            citizen.heading = last_heading;
+            CitizenAnim::Attack
+        }
+        _ if rolling && !struck && !firing => CitizenAnim::Walk,
         // Striking: soldiers have an attack of their own, citizens swing
         // their axes. Only armed ships with their own clip fire afloat.
         _ if foe.is_some()
@@ -1761,6 +1757,23 @@ fn animate_citizen(
         } else {
             played % sheet.frames
         }
+    };
+    // A slow display can jump straight from pose one to three. Show
+    // the second muzzle flash once without delaying the rest of the clip.
+    let frame = if anim == CitizenAnim::Attack
+        && !entered
+        && live
+        && looks.anim(anim).here
+        && frame > 2
+        && before * sheet.fps < 2.
+        && matches!(
+            (citizen.kind, citizen.look),
+            (UnitType::MountedArcher, UnitLook::Era(4))
+                | (_, UnitLook::Signature(Yamato | Churruca))
+        ) {
+        2
+    } else {
+        frame
     };
     if opted {
         face_sheet(citizen, sheet.directions, dt);

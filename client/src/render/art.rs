@@ -4501,18 +4501,16 @@ mod tests {
                     let attack = rig.anim(CitizenAnim::Attack);
                     let frames = if detailed {
                         18
-                    } else if rig.anim(travel).rolling {
-                        if unit == UnitType::Trebuchet {
-                            15
-                        } else {
-                            16
-                        }
+                    } else if unit == UnitType::Trebuchet {
+                        15
                     } else {
-                        8
+                        16
                     };
                     assert_eq!(attack.frames, frames, "{key}");
                     if detailed {
-                        check_person_clip(&art.catalog.units[key], "attack", 18, 27.0);
+                        check_action_clip(&art.catalog.units[key], "attack", 18, 27.0);
+                    } else if ship {
+                        check_action_clip(&art.catalog.units[key], "attack", 16, 24.0);
                     }
                     assert_eq!(rig.has(CitizenAnim::Row), !ship);
                     let falls = matches!(unit, UnitType::Infantry | UnitType::Archer)
@@ -4553,7 +4551,7 @@ mod tests {
                         || (matches!(kind, UnitType::Archer | UnitType::MountedArcher)
                             && tier >= crate::arrows::FIREARMS_TIER)
                     {
-                        check_person_clip(&catalog.units[&name], "attack", 18, 27.0);
+                        check_action_clip(&catalog.units[&name], "attack", 18, 27.0);
                     }
                     let key = &catalog.units[&name].sheet;
                     let fall = &casualty_clips()[key];
@@ -4613,19 +4611,23 @@ mod tests {
         let manifest: Manifest = ron::from_str(MANIFEST).unwrap();
         for look in std::iter::once(&manifest.citizen)
             .chain(manifest.citizens.values())
-            .chain(
-                [
-                    "merchant",
-                    "merchant_industrial",
-                    "merchant_modern",
-                    "caravan",
-                ]
-                .map(|key| &manifest.units[key]),
-            )
+            .chain(manifest.units.values())
+            .filter(|look| look.animations.contains_key("walk"))
         {
-            check_person_clip(look, "row", 18, 22.5);
+            // Siege engines share a separate transport with a slower sail.
+            if look.animations["row"].sheet.is_some() {
+                check_action_clip(look, "row", 18, 18.0);
+            } else {
+                check_action_clip(look, "row", 18, 22.5);
+            }
         }
-        check_person_clip(&manifest.units["fishing_boat"], "fish", 18, 11.25);
+        for key in [
+            "fishing_boat",
+            "fishing_boat_industrial",
+            "fishing_boat_modern",
+        ] {
+            check_action_clip(&manifest.units[key], "fish", 18, 11.25);
+        }
         let cart = &manifest.units["caravan"];
         for (name, frames, fps, stride, grid) in [
             ("idle", 12, 8.0, None, (8, 12)),
@@ -4638,7 +4640,7 @@ mod tests {
         }
     }
 
-    fn check_person_clip(look: &CitizenDef, name: &str, frames: u32, fps: f32) {
+    fn check_action_clip(look: &CitizenDef, name: &str, frames: u32, fps: f32) {
         let clip = &look.animations[name];
         let path = clip_path(look, clip, name);
         assert_eq!((clip.frames, clip.fps), (frames, fps), "{path}");
@@ -4648,7 +4650,7 @@ mod tests {
         assert!(
             matches!(
                 (frames, grid),
-                (8, (8, 8)) | (12, (12, 8)) | (18, (12, 12) | (9, 16))
+                (8, (8, 8)) | (12, (12, 8)) | (16, (8, 16)) | (18, (12, 12) | (9, 16))
             ),
             "{path} {grid:?}"
         );
@@ -4684,7 +4686,7 @@ mod tests {
             ("archer", "_ancient"),
         ] {
             for suffix in ["", "_asian", "_mediterranean"] {
-                check_person_clip(
+                check_action_clip(
                     &manifest.units[&format!("{base}{suffix}{era}")],
                     "attack",
                     18,
@@ -4692,7 +4694,7 @@ mod tests {
                 );
             }
         }
-        check_person_clip(
+        check_action_clip(
             &manifest.units["mounted_archer_ancient"],
             "attack",
             18,
@@ -4705,13 +4707,13 @@ mod tests {
         let manifest: Manifest = ron::from_str(MANIFEST).unwrap();
         assert_eq!(1 + manifest.citizens.len(), 8);
         for look in std::iter::once(&manifest.citizen).chain(manifest.citizens.values()) {
-            check_person_clip(look, "idle", 12, 12.0);
-            check_person_clip(look, "kneel", 8, 24.0);
+            check_action_clip(look, "idle", 12, 12.0);
+            check_action_clip(look, "kneel", 8, 24.0);
             if look.sheet.contains("industrial") {
-                check_person_clip(look, "drill_kneel", 8, 24.0);
+                check_action_clip(look, "drill_kneel", 8, 24.0);
             }
             if look.sheet.contains("industrial") || look.sheet.contains("modern") {
-                check_person_clip(look, "service", 18, 27.0);
+                check_action_clip(look, "service", 18, 27.0);
             }
             // Keep the duration of each original eight-frame loop.
             for (name, old_fps) in [
@@ -4721,7 +4723,7 @@ mod tests {
                 ("hammer", 10.0),
                 ("saw", 8.0),
             ] {
-                check_person_clip(look, name, 18, old_fps * 18.0 / 8.0);
+                check_action_clip(look, name, 18, old_fps * 18.0 / 8.0);
             }
         }
     }
@@ -4733,7 +4735,7 @@ mod tests {
         for look in std::iter::once(&manifest.citizen).chain(manifest.citizens.values()) {
             let clip = &look.animations["chop"];
             if look.sheet.contains("industrial") || look.sheet.contains("modern") {
-                check_person_clip(look, "chop", 18, 27.0);
+                check_action_clip(look, "chop", 18, 27.0);
                 continue;
             }
             axes += 1;
@@ -4851,7 +4853,7 @@ mod tests {
             ("cavalry_modern", Some(24.)),
             ("cavalry_churchill", Some(24.)),
             ("cavalry_t34", Some(24.)),
-            ("mounted_archer_modern", Some(12.)),
+            ("mounted_archer_modern", Some(24.)),
             ("catapult", Some(18.)),
             ("catapult_industrial", Some(18.)),
             ("catapult_modern", Some(18.)),
@@ -4878,9 +4880,7 @@ mod tests {
             check_layers(unit, "walk");
             if let Some(fps) = shot_fps {
                 let shot = &unit.animations["attack"];
-                let (frames, grid) = if key == "mounted_archer_modern" {
-                    (8, (8, 8))
-                } else if key.starts_with("trebuchet_") {
+                let (frames, grid) = if key.starts_with("trebuchet_") {
                     (15, (10, 12))
                 } else {
                     (16, (8, 16))

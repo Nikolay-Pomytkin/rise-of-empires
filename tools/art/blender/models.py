@@ -389,7 +389,6 @@ class ToyCitizen:
     # Rowing: the hips rest on the thwart at this height, in a boat about 1.1
     # tiles long on the map (the rig is drawn at 0.85 scale).
     ROW_SEAT = 0.15
-    ROW_GRIP = False
 
     def _boat(self, m):
         """A small rowboat with two oars, shown only in the `row` animation.
@@ -473,7 +472,10 @@ class ToyCitizen:
             e = 0.5 - 0.5 * math.cos(math.pi * (t - 0.55) / 0.45)
             sweep, lean = 0.55 - 1.09 * e, 0.26 - 0.3 * e
             e = 1 - e
-        if self.ROW_GRIP:
+        # All fitted costumes, including dismounted soldiers, share the
+        # same finger socket. The original toy arms have no wrist joint.
+        fitted = hasattr(self, "wrists")
+        if fitted:
             # Start the catch before the loop wraps. Lower the blade into
             # the water as it squares, then feather it through recovery.
             phase = (t + .2) % 1 - .2
@@ -491,7 +493,7 @@ class ToyCitizen:
         for leg in self.legs:
             leg.rotation_euler = (0, -1.42, 0)
         for oar in self.oars:
-            if self.ROW_GRIP:
+            if fitted:
                 # Thumbs point inboard. Tuck each elbow as the handle
                 # swings forward so the wrist doesn't fold at full reach.
                 grip = oar.handle()

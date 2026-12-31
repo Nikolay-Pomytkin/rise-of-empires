@@ -742,10 +742,12 @@ mod tests {
         // burst survive the retreat. The wheels resume at the distance
         // travelled, and a gap holds that pose. A new shot wins.
         for (steps, strikes, clip, frame) in [
+            // At 50 ms per draw the 24 fps burst shows both flashes
+            // (0 and 2) and both recoil poses before the car rolls.
             (0., 1, &shot, 0),
-            (0., 1, &shot, 0),
-            (1., 1, &shot, 1),
-            (1., 1, &shot, 1),
+            (0., 1, &shot, 1),
+            (1., 1, &shot, 2),
+            (1., 1, &shot, 3),
             (2., 1, &roll, 10),
             (2., 1, &roll, 10),
             (1., 1, &roll, 11),

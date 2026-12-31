@@ -9,6 +9,7 @@ import era_people
 from citizen_sculpt import _loft
 from kit import MeshBuilder, cylinder, empty, paint, ring, solid_emission, sphere, tint
 from models import Hull, M, Oar, boat_mats, rod, stretch, wake, water_cut
+from siege import _keyframes
 from woodcutting import palm_offset
 
 
@@ -176,12 +177,13 @@ class TurtleShip:
         sailing = anim == "sail"
         firing = anim == "attack"
         p = tau*t
-        kick = sin(pi*min(1., t/.42))**2 if firing else 0.
+        # The bow lifts on the blast, dips a little past level and settles.
+        kick = _keyframes([(0., 0.), (.14, 1.), (.41, -.24), (.61, .06), (.81, 0.)], t) if firing else 0.
         self.float.location = (-.075*kick, 0, .012*sin(p-.8))
         self.float.rotation_euler = (.018*sin(p+.42), -.019*cos(p)-.055*kick, 0)
         self.wake.hide_render = not sailing
-        army._show(self.flash, firing and t < .22)
-        self.flash.scale = (1.-.65*min(1., t/.22),) * 3
+        army._show(self.flash, firing and t < .125)
+        self.flash.scale = (1. - .8*min(1., t/.125),) * 3
         for i, flag in enumerate(self.flags):
             flag.fly(t+.29*i, .13 if sailing else .21, .023 if sailing else -.13)
         for oar, i in self.oars:

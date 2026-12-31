@@ -142,11 +142,11 @@ class _Boat:
         self.spacing = spacing
         self.haul = empty("haul", parent=self.root)
         self.floats = []
-        for k in range(self.FLOATS):
+        for _ in range(self.FLOATS):
             e = empty("buoy", parent=self.haul)
             sphere(0.032, (0, 0, 0.012), m["cork"], scale=(1.3, 1.0, 0.7), subdiv=2, parent=e)
-            if k % 3 == 1:
-                sphere(0.045, (0, 0, 0.03), m["indf_buoy"], subdiv=2, parent=e)
+            # Each float takes its neighbour's place when the loop wraps.
+            sphere(0.025, (0, 0, 0.026), m["indf_buoy"], subdiv=2, parent=e)
             self.floats.append(e)
         self.ripples = [ring(0.045, 0.0045, (0, 0, 0.0), m["foam"], segments=16, parent=self.haul) for _ in range(self.FLOATS)]
         self.net_w = net_w
@@ -157,8 +157,6 @@ class _Boat:
 
     def _curtain(self, a, b):
         """Rebuild the net between the roller `a` and the water at `b`."""
-        if self.curtain is not None:
-            bpy.data.objects.remove(self.curtain, do_unlink=True)
         mb = MeshBuilder("net_curtain")
         a, b = Vector(a), Vector(b)
         side = (b - a).cross(Vector((0, 0, 1)))
@@ -182,7 +180,20 @@ class _Boat:
             mb.tube(line, 0.0028, mat, sides=4)
         for sgn in (-1, 1):
             mb.tube([p + side * sgn for p in pts], 0.006, self.m["rope"], sides=4)
-        self.curtain = mb.finish(parent=self.haul)
+        curtain = mb.finish(parent=self.haul)
+        # New meshes start in the scene. Keep the net in the same
+        # collection as its boat so all eight heading instances see it.
+        if self.curtain is None:
+            self.curtain = curtain
+            for collection in tuple(curtain.users_collection):
+                collection.objects.unlink(curtain)
+            for collection in self.haul.users_collection:
+                collection.objects.link(curtain)
+        else:
+            old = self.curtain.data
+            self.curtain.data = curtain.data
+            bpy.data.objects.remove(curtain, do_unlink=True)
+            bpy.data.meshes.remove(old)
 
     def pose_haul(self, t):
         """`t` through the loop: every float and fish one space nearer."""
@@ -193,18 +204,19 @@ class _Boat:
         self._curtain(roller, entry)
         sp = self.spacing
         for k, (e, rip) in enumerate(zip(self.floats, self.ripples)):
-            s = (k + 1 - t) * sp
+            place = k + 1 - t
+            s = place * sp
             at = entry + self.out * s
-            e.location = (at.x, at.y, 0.004 * math.sin(2 * math.pi * (t + k * 0.3)))
+            e.location = (at.x, at.y, 0.004 * math.sin(math.tau * (t + place * 0.3)))
             e.rotation_euler = (0, 0, math.atan2(self.out.y, self.out.x))
             # The far float comes into sight, the near one goes under the
             # roller.
-            grow = min(1.0, (self.FLOATS - k + t - 0.2) / 0.8, s / (sp * 0.6))
+            grow = min(1.0, (self.FLOATS - place) / 0.6, place / 0.6)
             shown = grow > 0.05
             for o in [e] + list(e.children_recursive):
                 o.hide_render = not shown
             e.scale = (max(grow, 0.05),) * 3
-            spread = 1.0 + 0.3 * ((t + k * 0.4) % 1.0)
+            spread = grow * (1.15 + 0.15 * math.sin(math.tau * (t + place * 0.4)))
             rip.location = (at.x, at.y, 0.0)
             rip.scale = (spread, spread, 0.3)
             rip.hide_render = not shown
@@ -217,8 +229,8 @@ class _Boat:
             q = ((k + t) / n) % 1.0
             p = entry + (roller - entry) * q
             p.z -= 0.05 * math.sin(math.pi * q)
-            fish.location = p + across * (0.035 * math.sin(k * 2.1))
-            fish.rotation_euler = (0.4 * math.sin(k + 6.28 * t), 1.2, k * 1.3)
+            fish.location = p + across * (0.035 * math.sin(q * n * 2.1))
+            fish.rotation_euler = (0.4 * math.sin(q * n + math.tau * t), 1.2, q * n * 1.3)
             shown = 0.08 < q < 0.92
             for o in [fish] + list(fish.children_recursive):
                 o.hide_render = not shown
@@ -381,8 +393,9 @@ class Drifter(_Boat):
             self.hide_haul()
 
 
-# The drifter's smoke rises well above its funnel.
-UNIT_BOUNDS = {"fishing_boat": ((-1.1, -1.1, 0.0), (1.1, 1.1, 1.6))}
+# Leave room for the drifter's line of floats, even broadside on
+# the heading grid, as well as the smoke above the funnel.
+UNIT_BOUNDS = {"fishing_boat": ((-1.38, -1.38, 0.0), (1.38, 1.38, 1.6))}
 
 PORTRAIT_FRAMING = {"fishing_boat": ((0.05, -0.05, 0.5), 2.1)}
 
