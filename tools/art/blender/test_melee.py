@@ -14,6 +14,7 @@ def check_attack(name, rig):
     for step in range(37):
         rig.pose("attack", step / 36)
         where = (name, step)
+        assert not hasattr(rig, "mallet"), (*where, "soldier carrying citizen mallet")
         weapon = rig.spear if hasattr(rig, "spear") else rig.weapon
         frame = weapon.matrix_basis
         reach.append((rig.body.matrix_basis @ frame).translation.x)
