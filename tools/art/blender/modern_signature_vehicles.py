@@ -1,7 +1,6 @@
 """Modern signature miniatures. Local +X points downrange.
 
-The two cavalry rigs ride the Modern tank ferry. The field carriage and
-self-propelled gun use the siege lines' shared transport sheet in post.py.
+All four vehicles cross on powered pontoon ferries.
 Only the flash and smoke are baked here. The client draws the projectile.
 """
 
@@ -70,7 +69,6 @@ def _chamfer(x0, x1, half, cut, z):
 class _Tracked(_Vehicle):
     """Shared running gear, with independent track, sprung hull, turret and gun."""
 
-    FERRY = None
     ELEV = 0.
     BRAKE = 0.
     BLAST = .88
@@ -96,7 +94,7 @@ class _Tracked(_Vehicle):
                             self.BLAST, seed=31, brake=self.BRAKE, fire=1.5,
                             dust=(self.root, (1.02, 0, 0), .36), reach=.42)
         self.exhaust = _Exhaust(m, self.hull, self.OUTLETS, self.DRIFT, per=6)
-        self.ferry = _Ferry(m, self.root, **self.FERRY) if self.FERRY else None
+        self.ferry = _Ferry(m, self.root, **self.FERRY)
         self.pose("idle", 0.)
 
     def _barrel(self):
@@ -124,18 +122,10 @@ class _Tracked(_Vehicle):
 
     def pose(self, anim, t):
         walking, shooting = anim == "walk", anim == "attack"
-        afloat = self.ferry is not None and anim == "row"
+        afloat = anim == "row"
         swing = math.tau * t
         self.gear.run(t if walking else 0.)
-        if self.ferry:
-            self.ferry.show(afloat)
-        if afloat:
-            bob, _ = self.ferry.pose(t)
-            self.ride.location.z = self.ferry.DECK + .008 + bob
-            self.ride.rotation_euler = self.ferry.root.rotation_euler
-        else:
-            self.ride.location.z = 0.
-            self.ride.rotation_euler = (0, 0, 0)
+        self.ferry.carry(self.ride, anim, t)
 
         self.hull.location = (0, 0, 0)
         self.hull.rotation_euler = (0, 0, 0)
@@ -326,6 +316,8 @@ class T34(_Tracked):
 class K9(_Tracked):
     """A stepped rear turret in broken olive and sand, with a high, long gun."""
 
+    GROUNDED_CLIPS = ("idle", "walk", "attack")
+    FERRY = dict(length=2.8, beam=1.42, x0=-.1)
     LIVERY = "sage"
     PAINT = ((.177, .217, .171), (.095, .122, .084))
     GEAR = dict(road_x=tuple(-.8 + .32 * k for k in range(6)), road_r=.135,
@@ -416,6 +408,7 @@ class K9(_Tracked):
 class Type63(_Vehicle):
     """A compact fan of tube mouths above a two-wheel field carriage."""
 
+    GROUNDED_CLIPS = ("idle", "walk", "attack")
     PIVOT = (.112, 0, .657)
     ELEV = math.radians(19)
     TIP = (.683, -.074, 0)
@@ -426,7 +419,8 @@ class Type63(_Vehicle):
         super().__init__("Type63")
         m = self.m
         m["olive"] = paint("signature_reed", (.233, .253, .093), (.123, .14, .061), scale=7, roughness=.55)
-        self.body = empty("carriage", parent=self.root)
+        self.ride = empty("ride", parent=self.root)
+        self.body = empty("carriage", parent=self.ride)
         self.wheels = [self._wheel(s) for s in (-1, 1)]
         self.road_marks = [scuff(w, math.copysign(.062, w.location.y), self.AXLE[2], repeats=2)
                            for w in self.wheels]
@@ -436,6 +430,7 @@ class Type63(_Vehicle):
         self.blast = _Blast(m, self.rack, self.TIP, self.rack, self.TIP, (1, 0, 0),
                             .82, seed=11, fire=1.54, reach=.6)
         self.pennant = _pennant(m, self.body, (-.21, .322, .49), .503, .248)
+        self.ferry = _Ferry(m, self.root, length=2.32, x0=-.18)
         self.pose("idle", 0.)
 
     def _wheel(self, s):
@@ -516,6 +511,7 @@ class Type63(_Vehicle):
         b.finish(parent=self.rack)
 
     def pose(self, anim, t):
+        self.ferry.carry(self.ride, anim, t)
         rolling, firing = anim == "walk", anim == "attack"
         phase = math.tau * t
         jolt = _keyframes([(0., .12), (.125, 1.), (.31, -.18), (.46, .08), (.66, 0.)], t) if firing else 0.
@@ -524,9 +520,9 @@ class Type63(_Vehicle):
             pitch = -.087 + .009 * math.sin(phase - .8)
         else:
             _tilt_about(self.body, -.018 * jolt, (-.97, 0, .031))
-            pitch = .039 * jolt if firing else .011 * math.sin(phase)
+            pitch = .011 * math.sin(phase) if anim == "idle" else .039 * jolt
         for wheel in self.wheels:
             wheel.rotation_euler.y = (phase * .5 if rolling else -.018 * jolt) - self.body.rotation_euler.y
         self.rack.rotation_euler = (0, -self.ELEV - pitch, .013 * jolt)
         self.blast.pose(t if firing else None)
-        self.pennant.pose(t, amp=.26 + .39 * abs(jolt), droop=-.09 if rolling else .22 - .33 * jolt)
+        self.pennant.pose(t, amp=.26 + .39 * abs(jolt), droop=-.09 if rolling or anim == "row" else .22 - .33 * jolt)

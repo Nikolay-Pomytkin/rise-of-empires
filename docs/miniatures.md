@@ -40,6 +40,12 @@ The second example shows a five-tile shot at quarter speed. The arrow takes abou
 
 ![Citizen defence and a five-tile arrow before and after the timing changes](guard-and-impact.webp)
 
+## Modern siege crossings
+
+The tank in the middle keeps its ferry. Look for the Type 63’s bank of tubes and the K9’s high barrel on either side. The four guns and the tank cross in 18 poses over 0.8 seconds. The comparison plays the crossing sheets at their normal rates on a scripted course.
+
+![Artillery, Type 63, tank, K9 and Howitzer crossing before and after the change](modern-siege-ferries.webp)
+
 ## Check in a match
 
 - Send a citizen into melee in the Middle Ages and again in the Modern Age. Watch for one swing per blow. Interrupt it with a move order.
@@ -54,7 +60,8 @@ The second example shows a five-tile shot at quarter speed. The arrow takes abou
 - Check both airfields for a single moving windsock. Watch the Modern radar and smelter smoke through a full loop.
 - Inspect a horse behind its stable fence, a worker at a market stall and the pigs in a farm pen. Each should move on every match tick, with no jump at the loop boundary.
 - On open ground a citizen travels 2.625 tiles per second. The same distance gives the same pose at any speed. Check the transition onto a road, a turn across the heading seam and an order to work midway through a stride.
-- Pick a rider and watch a diagonal pair of hooves. When the unit embarks, only the rowing clip should remain. Check that both hands follow the handles when the rower leans back, and the blades lift at rest. Siege units use the shared transport on water.
+- Pick a rider and watch a diagonal pair of hooves. When the unit embarks, only the rowing clip should remain. Check that both hands follow the handles when the rower leans back, and the blades lift at rest.
+- Send a tank and a K9 across the same inlet. Stop halfway, turn and land. Check that the guns stay on deck until they reach the shore. Earlier siege engines still share the cargo ship.
 - Select two teams with similar dark clothing. Inspect the portrait, occlusion silhouette, selection ring and moving layers as the units pass behind a building. Repeat with the same unit type after an upgrade.
 - Compare a fishing boat at its site with a boat under way. The crests should stay at the waterline as the hull moves. Turn the Industrial boat through all eight headings and check that its floats stay connected to the net.
 - Watch an Armoured Car reverse while firing. Both flashes should be visible before its wheels resume turning. The Churruca and Yamato fire their forward guns in the same sequence.

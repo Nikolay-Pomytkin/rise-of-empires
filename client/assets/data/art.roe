@@ -832,7 +832,7 @@
                 "attack": (frames: 16, fps: 18.0, frame: (182, 128), anchor: (91.00, 34.10), density: Some(1.57377), columns: Some(8)),
                 "idle": (frames: 12, fps: 12.0, frame: (256, 169), anchor: (112.33, 56.33), density: Some(2.612245), columns: Some(8)),
                 "walk": (frames: 12, fps: 44.937866, frame: (170, 107), anchor: (76.96, 36.62), density: Some(1.72973), directions: Some(16), stride: Some(0.534071), rolling: true),
-                "row": (frames: 18, fps: 18.0, frame: (170, 164), anchor: (85.13, 43.62), sheet: Some("sprites/units/afloat_row_{layer}.png"), density: Some(1.32987), columns: Some(12)),
+                "row": (frames: 18, fps: 22.5, frame: (170, 113), anchor: (84.93, 43.13), density: Some(1.117904), columns: Some(12)),
             },
         ),
         "infantry_modern": (
@@ -869,7 +869,7 @@
                 "attack": (frames: 15, fps: 13.125, frame: (194, 170), anchor: (96.58, 39.25), density: Some(1.145414), columns: Some(10)),
                 "idle": (frames: 12, fps: 12.0, frame: (228, 170), anchor: (99.70, 35.99), density: Some(1.501466), columns: Some(8)),
                 "walk": (frames: 12, fps: 39.305339, frame: (170, 116), anchor: (67.40, 25.81), density: Some(1.007874), directions: Some(16), stride: Some(0.610604), rolling: true),
-                "row": (frames: 18, fps: 18.0, frame: (170, 164), anchor: (85.13, 43.62), sheet: Some("sprites/units/afloat_row_{layer}.png"), density: Some(1.32987), columns: Some(12)),
+                "row": (frames: 18, fps: 22.5, frame: (170, 142), anchor: (84.97, 43.02), density: Some(1.04277), columns: Some(12)),
             },
         ),
         "warship_modern": (
@@ -1689,7 +1689,7 @@
                 "attack": (frames: 16, fps: 18.0, frame: (142, 128), anchor: (68.91, 32.26), density: Some(1.422222), columns: Some(8)),
                 "idle": (frames: 12, fps: 12.0, frame: (221, 170), anchor: (101.71, 52.34), density: Some(2.316742), columns: Some(8)),
                 "walk": (frames: 12, fps: 39.768023, frame: (170, 122), anchor: (78.89, 37.90), density: Some(1.684211), directions: Some(16), stride: Some(0.6035), rolling: true),
-                "row": (frames: 18, fps: 18.0, frame: (170, 164), anchor: (85.13, 43.62), sheet: Some("sprites/units/afloat_row_{layer}.png"), density: Some(1.32987), columns: Some(12)),
+                "row": (frames: 18, fps: 22.5, frame: (170, 113), anchor: (84.93, 43.04), density: Some(1.127753), columns: Some(12)),
             },
         ),
         "trebuchet_k9": (
@@ -1702,7 +1702,7 @@
                 "attack": (frames: 15, fps: 13.125, frame: (200, 170), anchor: (95.53, 34.59), density: Some(1.140312), columns: Some(10)),
                 "idle": (frames: 12, fps: 12.0, frame: (230, 170), anchor: (99.11, 32.57), density: Some(1.414365), columns: Some(8)),
                 "walk": (frames: 12, fps: 33.127771, frame: (170, 115), anchor: (66.48, 23.24), density: Some(0.941176), directions: Some(16), stride: Some(0.724468), rolling: true),
-                "row": (frames: 18, fps: 18.0, frame: (170, 164), anchor: (85.13, 43.62), sheet: Some("sprites/units/afloat_row_{layer}.png"), density: Some(1.32987), columns: Some(12)),
+                "row": (frames: 18, fps: 22.5, frame: (170, 150), anchor: (85.08, 42.98), density: Some(1.04277), columns: Some(12)),
             },
         ),
     },

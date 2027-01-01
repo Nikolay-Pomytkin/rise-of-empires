@@ -18,8 +18,7 @@ pennants. None is a copy of a real make. See modern.py and render_all.py,
 - `Howitzer` (the Trebuchet's line): a self-propelled howitzer, a big
   turret on a seven-wheeled tracked chassis, its long gun raised.
 
-Animations, as their lines have them (`render_all.SOLDIER_ANIMS` for the
-tank and the car, `SIEGE_ANIMS` for the guns):
+Animations:
 
 - `idle`: the engine running, a wisp of exhaust and a little shake, the
   pennant stirring.
@@ -31,8 +30,8 @@ tank and the car, `SIEGE_ANIMS` for the guns):
   and holds the last frame, so the first frame fires (flash and blast), the
   barrel recoils and the hull rocks while the smoke drifts and thins, and
   the last frame is at rest. The game draws the shell, so there is none.
-- `row` (the tank and the car: cavalry cross water): the tank rides a
-  powered pontoon ferry with a bow wave and the wash of its two drives;
+- `row`: the tank and both guns ride a powered pontoon ferry with a
+  bow wave and the wash of its two drives;
   the car swims, its trim vane up, the water over its wheels.
 
 Materials are named `modveh_*` (`kit.paint` keeps one material per name).
@@ -682,7 +681,7 @@ def _tank_shot(hull, pivot, t, recoil, pitch, settle):
 
 
 class _Ferry:
-    """A powered pontoon ferry the tank rides across water: bays of steel
+    """A powered pontoon ferry for tanks, trucks and guns: bays of steel
     pontoon with a non-skid deck between kerbs, a team stripe along each
     side, a ramp folded up at the bow, two drive units at the stern and a
     team pennant on a staff. Its deck is at `DECK`; it floats on the water
@@ -768,6 +767,17 @@ class _Ferry:
         if not shown:
             self.wake.clear()
             self.exhaust.pose(0.0, 0.0)
+
+    def carry(self, load, anim, t):
+        """Keep the load fixed to the deck as it pitches and rolls."""
+        self.show(anim == "row")
+        if anim == "row":
+            self.pose(t)
+            load.location = self.root.matrix_basis @ Vector((0, 0, self.DECK + .008))
+            load.rotation_euler = self.root.rotation_euler
+        else:
+            load.location = (0, 0, 0)
+            load.rotation_euler = (0, 0, 0)
 
     def pose(self, t):
         """Under way: bobbing, the wake running, the pennant streaming.
@@ -1305,6 +1315,7 @@ class Artillery(_Gun):
     spades, each with a team stripe. It rolls by itself, trail spread, like
     the plain engines (`industrial_engines._Gun` does the rest)."""
 
+    GROUNDED_CLIPS = ("idle", "walk", "attack")
     SECTORS = 2  # half a turn on eight lug nuts
     SPOKED = False
     FACE = .051
@@ -1441,7 +1452,12 @@ class Artillery(_Gun):
             for ln, r, mat in ((0.2, 0.045, m["flash"]), (0.14, 0.03, m["flash_core"])):
                 o = cylinder(r, ln, tuple(d * (ln / 2)), mat, verts=12, radius_top=0.003, rot=_toward(d), parent=brake)
                 self.flash.append(_quiet(o))
+        self.ferry = _Ferry(m, self.root, length=2.44, x0=-.14)
         self.pose("idle", 0.0)
+
+    def pose(self, anim, t):
+        super().pose(anim, t)
+        self.ferry.carry(self.size, anim, t)
 
     def _wheel(self, at, side):
         """A road wheel: a pressed steel disc with eight nuts in a lugged
@@ -1475,6 +1491,7 @@ class Howitzer(_Vehicle):
     team pennant; a travel lock folded on the glacis and a recoil spade
     folded up at the tail."""
 
+    GROUNDED_CLIPS = ("idle", "walk", "attack")
     TURRET = (-0.3, 0.0, 0.58)
     TRUNNION = (0.46, 0.0, 0.27)  # in the turret
     ELEV = math.radians(28)
@@ -1519,6 +1536,7 @@ class Howitzer(_Vehicle):
             reach=0.45,
         )
         self.exhaust = _Exhaust(m, self.hull, [(0.55, -0.56, 0.52)], (-0.35, -0.6, 0.7), per=6, seed=43)
+        self.ferry = _Ferry(m, self.root, length=2.8, beam=1.42, x0=-.1)
         self.pose("idle", 0.0)
 
     def _build_hull(self):
@@ -1671,6 +1689,7 @@ class Howitzer(_Vehicle):
             ring(0.048, 0.005, (x, 0, 0), m["olive_dark"], rot=(0, math.pi / 2, 0), parent=g, segments=18)
 
     def pose(self, anim, t):
+        self.ferry.carry(self.ride, anim, t)
         self.gun.location = (0, 0, 0)
         self.hull.location = (0, 0, 0)
         self.hull.rotation_euler = (0, 0, 0)
@@ -1683,6 +1702,10 @@ class Howitzer(_Vehicle):
             self.pennant.pose(t, amp=0.22, droop=-0.08)
             return
         self.gear.still()
+        if anim == "row":
+            self.exhaust.pose(t, 0.)
+            self.pennant.pose(t, amp=.22, droop=-.08)
+            return
         if anim != "attack":
             self.hull.location = (0, 0, 0.003 * math.sin(2 * TAU * t + 0.4))
             self.exhaust.pose(t, 0.45, drift=0.2, rise=0.35)
@@ -1709,3 +1732,7 @@ PORTRAIT_FRAMING = {
 }
 
 UNITS = {"cavalry": Tank, "mounted_archer": ArmouredCar, "catapult": Artillery, "trebuchet": Howitzer}
+
+# Leave room for the stern wash on the smaller field gun.
+UNIT_BOUNDS = {"catapult": ((-1.65, -1.65, 0), (1.65, 1.65, 1.35))}
+UNIT_ANIMS = {key: {"idle": 6, "walk": 8, "attack": 8, "row": 8} for key in ("catapult", "trebuchet")}

@@ -302,8 +302,8 @@ MARKSMEN = {
 } | {"archer_chinese", "archer_russians", "archer_legion_gunner"}
 SOLDIER_BOUNDS = ((-1.4, -1.4, 0.0), (1.4, 1.4, 2.0))
 MOUNTED_BOUNDS = ((-1.5, -1.5, 0.0), (1.5, 1.5, 2.3))
-# Siege engines (siege.py) roll and throw. They have no row render: on the
-# water, post.py points their `row` animation at the shared ship sheet.
+# Siege engines before the Modern era share the cargo ship in post.py.
+# Modern guns have a fourth clip on the powered ferry.
 # One loop of `attack` is one shot.
 SIEGE_ANIMS = {"idle": 6, "walk": 8, "attack": 8}
 CATAPULT_BOUNDS = ((-1.0, -1.0, 0.0), (1.0, 1.0, 1.35))
@@ -876,8 +876,8 @@ def _register_signatures():
     for key, actor, clips, half, top, heading, target, size, elevation in (
         ("cavalry_churchill", mech.Churchill, SOLDIER_ANIMS, 1.88, 1.25, 279, (0.014, -0.089, 0.542), 2.62, 15),
         ("cavalry_t34", mech.T34, SOLDIER_ANIMS, 1.86, 1.12, 170, (-0.436, 0.077, 0.47), 2.47, 14),
-        ("catapult_type63", mech.Type63, SIEGE_ANIMS, 1.24, 1.30, 259, (-0.11, -0.05, 0.51), 1.79, 15),
-        ("trebuchet_k9", mech.K9, SIEGE_ANIMS, 1.91, 2.20, 166, (-0.475, 0.118, 0.798), 2.94, 15),
+        ("catapult_type63", mech.Type63, SOLDIER_ANIMS, 1.65, 1.30, 259, (-0.11, -0.05, 0.51), 1.79, 15),
+        ("trebuchet_k9", mech.K9, SOLDIER_ANIMS, 1.91, 2.20, 166, (-0.475, 0.118, 0.798), 2.94, 15),
     ):
         UNITS[key] = (actor, clips, ((-half, -half, 0), (half, half, top)), CITIZEN_SCALE)
         PORTRAITS[key] = (partial(_engine, actor, heading), target, size, elevation, True)
@@ -1226,7 +1226,7 @@ def render_sheet(out, meta, key, make_rig, anims, bounds, scale):
         extra["chop"] = {"fps": woodcutting.FPS, "columns": 16}
     scene.render.image_settings.compression = 32
     copies = heading_grid.setup(scene, ground)
-    # Aircraft cast a shadow only where they stand on the ground.
+    # Aircraft and ferry loads cast shadows only on land.
     grounded = getattr(rig, "GROUNDED_CLIPS", tuple(anims))
     for anim, count in anims.items():
         dirs = anim_directions.get(anim, 8)
