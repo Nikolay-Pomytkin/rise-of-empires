@@ -816,11 +816,25 @@ pub fn sync_presentation(
         let hide_post = entity.entity_type == EntityType::Building(BuildingType::Wall)
             && hud
                 .curved_network
-                .hide_wall_post(crate::render::walls::tile_of(entity));
+                .hide_wall_post(crate::render::walls::tile_of(entity), |far| {
+                    fog.as_deref().is_none_or(|fog| {
+                        fog.shows(selection.active_player, entity.owner, far.x, far.y)
+                    })
+                });
         let mut screen = grid_to_screen(shown.x, shown.y);
         let construction = revealed
             .then(|| construction_progress(&session, entity))
             .flatten();
+        let building_view = || BuildingView {
+            shown,
+            construction,
+            health: ratio,
+            revealed,
+            selected,
+            targeted,
+            show_bar,
+            hide_post,
+        };
         let throw = match (entity.entity_type, look) {
             (EntityType::Unit(kind), UnitLook::Era(tier))
                 if siege::release(kind, tier).is_some() =>
@@ -848,16 +862,7 @@ pub fn sync_presentation(
                 link.era = era;
             }
             if matches!(entity.entity_type, EntityType::Building(_)) {
-                let view = BuildingView {
-                    shown,
-                    construction,
-                    health: ratio,
-                    revealed,
-                    selected,
-                    targeted,
-                    show_bar,
-                    hide_post,
-                };
+                let view = building_view();
                 if staging.is_none()
                     && link.building_view == Some(view)
                     && !(link.kind == EntityType::Building(BuildingType::TownCenter)
@@ -927,7 +932,7 @@ pub fn sync_presentation(
                 }
                 _ => None,
             };
-            let link = spawn_visual(
+            let mut link = spawn_visual(
                 &mut commands,
                 art.as_deref(),
                 entity,
@@ -975,6 +980,8 @@ pub fn sync_presentation(
                 link.show_bar(&mut bars, screen, ratio);
             }
             if matches!(entity.entity_type, EntityType::Building(b) if b.is_wall()) {
+                // Even a section lost on the next frame has a known finish.
+                link.building_view = Some(building_view());
                 map.wall_revision = map.wall_revision.wrapping_add(1);
             }
             map.entities.insert(entity.id, link);
@@ -1151,7 +1158,8 @@ pub fn sync_presentation(
             // Replacing a snapshot (seek or load) isn't a battle. Neither is
             // walking out of sight or changing appearance at a promotion.
             let unit = matches!(link.kind, EntityType::Unit(_));
-            let fade = link.fades && seen && (!unit || advanced);
+            let wall = matches!(link.kind, EntityType::Building(b) if b.is_wall());
+            let fade = link.fades && seen && (advanced || (!unit && !wall));
             let casualty = if fade {
                 root.and_then(|(_, transform, sprite, _, actor)| {
                     let (actor, anchor) = actor?;
@@ -1169,7 +1177,8 @@ pub fn sync_presentation(
             };
             // Only the unpickable picture can wait for a killing stone.
             // The live map, ring and health bar lose this id immediately.
-            if fade && advanced {
+            // A wall must show the open path even while a stone is in flight.
+            if fade && advanced && !wall {
                 for engine in map.siege.values_mut() {
                     if engine.fired.as_ref().is_some_and(|(c, _)| c.target == id) {
                         engine.victim = Some(link.root);
@@ -2604,6 +2613,9 @@ fn despawn_link(
             root.insert(unit);
         } else if let Some(fall) = destruction::Falling::from_link(id, &link) {
             root.insert(fall);
+        } else if matches!(link.kind, EntityType::Building(b) if b.is_wall()) {
+            // A cancelled foundation leaves no post fading across the gap.
+            root.despawn();
         } else {
             root.insert(Fading { left: FADE_SECONDS });
         }
