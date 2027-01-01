@@ -1566,6 +1566,14 @@ pub fn build_ghost_piece_meshes(
     (side, top)
 }
 
+/// Keep the direction and the masonry on the root. By the time it falls
+/// the network has already retraced the surviving stretches.
+#[derive(Component)]
+pub(crate) struct WallSection {
+    pub along: Vec2,
+    pub masonry: Handle<Image>,
+}
+
 /// Marker for curved wall child mesh entities.
 #[derive(Component)]
 pub struct CurvedWallPart;
@@ -1669,9 +1677,6 @@ pub fn sync_curved_walls(
             .map(|(pos, kind)| GateBox::new(pos, kind))
     };
     for (&tile, geom) in &network.geoms {
-        if geom.parts.is_empty() {
-            continue;
-        }
         let meta = &network.pieces[&tile];
         let existing = drawn.get_mut(&tile);
         if existing.as_ref().is_some_and(|old| old.look == meta.look) {
@@ -1679,6 +1684,16 @@ pub fn sync_curved_walls(
         }
         let era_key = art_assets.as_deref().and_then(|a| a.era_key(meta.look.era));
         let era_art = art.for_era_key(era_key);
+        let Some(parent) = visuals.root(meta.sim_id) else {
+            continue;
+        };
+        if existing.as_ref().is_none_or(|old| old.look.era != meta.look.era) {
+            let along = gate_box(&tile).map_or(geom.tower_dir, |gate| gate.u_hat);
+            commands.entity(parent).insert(WallSection {
+                along: along.normalize_or(Vec2::X),
+                masonry: materials.get(&era_art.side).expect("wall strip material").texture.clone(),
+            });
+        }
         let mut material = |strip| {
             let base = match strip {
                 Strip::Shadow => &art.shadow,
@@ -1694,9 +1709,6 @@ pub fn sync_curved_walls(
             old.look = meta.look;
             continue;
         }
-        let Some(parent) = visuals.root(meta.sim_id) else {
-            continue;
-        };
         let anchor_grid = geom.tower_pos;
         let nb_boxes: Vec<_> = std::iter::once(&tile)
             .chain(geom.links.iter())

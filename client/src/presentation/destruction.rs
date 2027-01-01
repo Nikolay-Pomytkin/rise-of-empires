@@ -2,12 +2,14 @@
 //! building's own art. Only a revealed, completed structure that disappears
 //! from the snapshot can leave debris. Redraws and site cancellations cannot.
 
+mod breach;
 mod fracture;
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageLoaderSettings;
 use bevy::prelude::*;
 use bevy::sprite::Anchor;
 use bevy::sprite_render::AlphaMode2d;
+use breach::Breach;
 use fracture::Fracture;
 use shared::{BuildingType, EntityId, EntityType, PlayerId};
 
@@ -18,6 +20,7 @@ use crate::input::SelectionState;
 use crate::iso::{grid_to_screen, TILE_W};
 use crate::overlays::TeamLayer;
 use crate::render::activity::{Colours, GunLayer};
+use crate::render::curved_walls::WallSection;
 use crate::render::layers;
 use crate::render::pictures::{Cover, Covers};
 use crate::session::SimSession;
@@ -255,7 +258,7 @@ impl Falling {
             return None;
         };
         let view = link.building_view?;
-        if kind.is_wonder() || !view.revealed || view.hide_post || view.construction.is_some() {
+        if kind.is_wonder() || !view.revealed || view.construction.is_some() {
             return None;
         }
         Some(Self {
@@ -372,6 +375,7 @@ pub(super) fn collapse(
             &Sprite,
             &Anchor,
             Option<&Structure>,
+            Option<&WallSection>,
             Option<&Children>,
         ),
         Without<crate::arrows::AwaitStone>,
@@ -384,7 +388,7 @@ pub(super) fn collapse(
     session: NonSend<SimSession>,
     mut sounds: MessageWriter<WorldSound>,
 ) {
-    for (root, fall, transform, sprite, anchor, structure, children) in &fallen {
+    for (root, fall, transform, sprite, anchor, structure, wall, children) in &fallen {
         commands.entity(root).despawn();
         if session
             .watching
@@ -400,31 +404,66 @@ pub(super) fn collapse(
         {
             continue;
         }
-        let (Some(structure), Some(size)) = (structure, sprite.custom_size) else {
+        // An undrawn wall has no masonry to inherit. Never substitute the
+        // transparent post or the ordinary full-width building footprint.
+        if fall.kind.is_wall() && wall.is_none() {
             continue;
-        };
-        // Heard once, as the pieces leave the building. A seek, a capture
-        // or a load has not advanced a tick, so that same fall stays silent.
-        if in_play(&session) {
+        }
+        // Keep the reports for standing posts and gates. The stretches
+        // between them have always been silent.
+        if in_play(&session) && structure.is_some() && sprite.color.alpha() > 0. {
             sounds.write(WorldSound {
                 cue: Cue::Collapse,
                 position: grid_to_screen(p.x, p.y),
             });
         }
+        let ground = layers::GROUND_DECAL - 0.1;
+        let base = Transform::from_translation(transform.translation.truncate().extend(ground));
+        let remains = Remains {
+            elapsed: 0.,
+            grid: p,
+            tiles: structure.map_or(1., |s| s.width / TILE_W),
+            owner: fall.owner,
+            replay_jump: session.watching.as_ref().map(|p| p.jumps),
+        };
+        if let Some(wall) = wall {
+            let (motion, mesh) = Breach::new(wall.along, fall.kind == BuildingType::Gate, fall.id.0);
+            let material = materials.add(ColorMaterial {
+                texture: Some(wall.masonry.clone()),
+                alpha_mode: AlphaMode2d::Blend,
+                ..default()
+            });
+            let rubble = commands.spawn((remains, motion, Mesh2d(meshes.add(mesh)), MeshMaterial2d(material), base)).id();
+            for side in [-0.54, 0.54] {
+                let edge = wall.along * side;
+                let at = grid_to_screen(edge.x, edge.y);
+                commands.spawn((
+                    Cloud::Dust,
+                    Sprite {
+                        image: atlas.load(&server),
+                        color: Color::WHITE.with_alpha(0.46),
+                        rect: Some(frame(0, 256, 0)),
+                        custom_size: Some(Vec2::splat(40.)),
+                        flip_x: side < 0.,
+                        ..default()
+                    },
+                    Anchor(Vec2::new(0., -0.12)),
+                    Transform::from_translation(at.extend(0.001)),
+                    ChildOf(rubble),
+                ));
+            }
+            continue;
+        }
+        let (Some(structure), Some(size)) = (structure, sprite.custom_size) else {
+            continue;
+        };
         let sheet = atlas.load(&server);
         let variant = u32::from(timber(fall.kind)) * 2 + (fall.id.0 & 1) as u32;
-        let ground = layers::GROUND_DECAL - 0.1;
         let width = structure.width;
         let z = transform.translation.z - ground;
         let rubble = commands
             .spawn((
-                Remains {
-                    elapsed: 0.,
-                    grid: p,
-                    tiles: width / TILE_W,
-                    owner: fall.owner,
-                    replay_jump: session.watching.as_ref().map(|p| p.jumps),
-                },
+                remains,
                 Sprite {
                     image: sheet.clone(),
                     color: Color::WHITE.with_alpha(0.),
@@ -433,7 +472,7 @@ pub(super) fn collapse(
                     flip_x: fall.id.0 & 2 != 0,
                     ..default()
                 },
-                Transform::from_translation(transform.translation.truncate().extend(ground)),
+                base,
             ))
             .id();
         commands.spawn((
@@ -547,7 +586,7 @@ pub(super) fn settle(
     session: NonSend<SimSession>,
     selection: Res<SelectionState>,
     fog: Option<Res<FogOfWar>>,
-    mut ruins: Query<(Entity, &mut Remains, &mut Sprite, Option<&Children>)>,
+    mut ruins: Query<(Entity, &mut Remains, Option<&mut Sprite>, Option<(&Breach, &Mesh2d)>, Option<&Children>)>,
     additions: Query<(&SimVisual, &Structure, &Transform), (Added<Structure>, Without<Cloud>)>,
     mut clouds: Query<(&Cloud, &mut Sprite, &mut Transform), Without<Remains>>,
     pieces: Query<(&Fracture, &Mesh2d)>,
@@ -555,11 +594,12 @@ pub(super) fn settle(
 ) {
     let dt = effect_step(state.get(), &session, time.delta_secs());
     let replay_jump = session.watching.as_ref().map(|p| p.jumps);
-    for (entity, mut ruin, mut rubble, children) in &mut ruins {
+    for (entity, mut ruin, rubble, breach, children) in &mut ruins {
         ruin.elapsed += dt;
         let t = ruin.elapsed;
         if t >= CLEAR
             || replay_jump != ruin.replay_jump
+            || (breach.is_some() && !super::snapshots_advanced(&session))
             || additions.iter().any(|(building, lot, at)| {
                 let grid = crate::iso::screen_to_grid(at.translation.truncate());
                 building.revealed
@@ -578,9 +618,17 @@ pub(super) fn settle(
             commands.entity(entity).despawn();
             continue;
         }
-        let alpha = debris_alpha(t);
-        if rubble.color.alpha() != alpha {
-            rubble.color.set_alpha(alpha);
+        if let Some((motion, mesh)) = breach {
+            if Breach::moving(t, dt) {
+                if let Some(mut mesh) = meshes.get_mut(&mesh.0) {
+                    motion.at(t, &mut mesh);
+                }
+            }
+        } else if let Some(mut rubble) = rubble {
+            let alpha = debris_alpha(t);
+            if rubble.color.alpha() != alpha {
+                rubble.color.set_alpha(alpha);
+            }
         }
         for &id in children.into_iter().flatten() {
             if let Ok((cloud, mut sprite, mut at)) = clouds.get_mut(id) {
@@ -690,6 +738,117 @@ mod tests {
             .add_message::<WorldSound>()
             .insert_non_send(SimSession::default());
         app
+    }
+
+    #[test]
+    fn a_breach_opens_on_the_first_missing_tick_even_before_the_stone_arrives() {
+        use crate::arrows::{loose_arrows, Arrow};
+        use crate::dev_capture::{scene_piece, scene_player};
+        use crate::presentation::sync_presentation;
+        use crate::render::curved_walls::*;
+        use shared::{CombatState, UnitType, WorldSnapshot};
+
+        let mut app = scene();
+        app.init_resource::<crate::render::ShownBars>()
+            .init_resource::<crate::game_state::PlayerCultures>()
+            .init_resource::<crate::crops::FarmStages>()
+            .init_resource::<crate::settings::Settings>()
+            .init_resource::<crate::input::InputState>()
+            .init_resource::<Assets<CurvedWallMaterial>>()
+            .init_resource::<CurvedWallNetwork>()
+            .init_resource::<DrawnCurvedWalls>();
+        let w = app.world_mut();
+        w.run_system_once(setup_curved_wall_art).unwrap();
+        w.non_send_mut::<SimSession>().info = Some(crate::session::MatchInfo::new(
+            20,
+            &shared::SkirmishSetup { map: shared::MapKind::Open, ..default() },
+            default(),
+        ));
+        let mut systems = Schedule::default();
+        systems.add_systems((
+            sync_curved_wall_network, sync_presentation, sync_curved_walls, loose_arrows, collapse, settle,
+        ).chain());
+        let mut before = WorldSnapshot::new(10);
+        before.players.push(scene_player(PlayerId(1), "classical_age"));
+        let mut engine = scene_piece(EntityId(1), PlayerId(1), EntityType::Unit(UnitType::Catapult), 0., -6.);
+        engine.combat = Some(CombatState { target: EntityId(3), strikes: 0, in_range: true });
+        before.entities.push(engine);
+        for (id, x, z) in [(2, -1., 1.), (3, 0., 0.), (4, 1., 0.)] {
+            before.entities.push(scene_piece(EntityId(id), PlayerId(2), EntityType::Building(BuildingType::Wall), x, z));
+        }
+        w.non_send_mut::<SimSession>().show(before.clone(), true);
+        systems.run(w);
+        let wall = w.resource::<VisualMap>().entities[&EntityId(3)];
+        assert!(wall.building_view.unwrap().hide_post);
+        let along = w.get::<WallSection>(wall.root).unwrap().along;
+        assert!(along.x * along.y < 0.);
+        let mut shot = before.clone();
+        shot.tick += 1;
+        shot.entities.remove(2);
+        shot.entities[0].combat.as_mut().unwrap().strikes += 1;
+        w.non_send_mut::<SimSession>().show(shot.clone(), false);
+        systems.run(w);
+        assert_eq!(w.query::<&Arrow>().iter(w).count(), 1);
+        assert!(w.resource::<VisualMap>().root(EntityId(3)).is_none());
+        assert!(w.get_entity(wall.root).is_err() && w.get_entity(wall.ring).is_err());
+        assert_eq!(w.query::<&Fracture>().iter(w).count(), 0);
+        assert_eq!(w.query::<&Breach>().iter(w).count(), 1);
+        let mut dust = w.query_filtered::<&Transform, With<Cloud>>();
+        assert_eq!(dust.iter(w).count(), 2);
+        for at in dust.iter(w) {
+            let offset = crate::iso::screen_to_grid(at.translation.truncate());
+            assert!((offset.dot(along).abs() - 0.54).abs() < 0.001);
+        }
+        // The two surviving ends have already been redrawn as posts.
+        for id in [2, 4] {
+            let end = w.resource::<VisualMap>().entities[&EntityId(id)];
+            assert!(!end.building_view.unwrap().hide_post);
+        }
+        w.insert_resource(FogOfWar::new(16, default(), default()));
+        systems.run(w);
+        assert_eq!(w.query::<&Breach>().iter(w).count(), 0);
+        assert_eq!(w.query::<&Cloud>().iter(w).count(), 0);
+        w.remove_resource::<FogOfWar>();
+        // A load that omits an intact piece isn't a breach.
+        w.non_send_mut::<SimSession>().show(before, true);
+        systems.run(w);
+        w.non_send_mut::<SimSession>().show(shot, true);
+        systems.run(w);
+        assert_eq!(w.query::<&Breach>().iter(w).count(), 0);
+    }
+
+    #[test]
+    fn only_a_visible_finished_gate_leaves_stones_and_a_rebuild_clears_them() {
+        let mut app = scene();
+        let w = app.world_mut();
+        w.non_send_mut::<SimSession>().previous = Some(shared::WorldSnapshot::new(1));
+        w.non_send_mut::<SimSession>().current = Some(shared::WorldSnapshot::new(2));
+        let mut gate = link(Entity::PLACEHOLDER, Entity::PLACEHOLDER);
+        gate.kind = EntityType::Building(BuildingType::Gate);
+        let remove = |w: &mut World, mut gate: VisualLink, fade| {
+            gate.root = w.spawn((Sprite::default(), Anchor::CENTER, Structure::new(1),
+                WallSection { along: Vec2::Y, masonry: default() })).id();
+            gate.ring = w.spawn_empty().id();
+            despawn_link(&mut w.commands(), EntityId(1), gate, fade, None);
+            w.flush();
+            w.run_system_once(collapse).unwrap();
+            assert!(w.get_entity(gate.root).is_err());
+            w.query::<&Breach>().iter(w).count()
+        };
+        assert_eq!(remove(w, gate, false), 0);
+        gate.building_view.as_mut().unwrap().construction = Some(0.9);
+        assert_eq!(remove(w, gate, true), 0);
+        gate.building_view.as_mut().unwrap().construction = None;
+        gate.building_view.as_mut().unwrap().revealed = false;
+        assert_eq!(remove(w, gate, true), 0);
+        gate.building_view.as_mut().unwrap().revealed = true;
+        assert_eq!(remove(w, gate, true), 1);
+        w.spawn((Structure::new(1), Transform::default(), SimVisual {
+            sim_id: EntityId(2), kind: gate.kind, revealed: true, pick: default(), occludes: true,
+        }));
+        w.run_system_once(settle).unwrap();
+        assert_eq!(w.query::<&Breach>().iter(w).count(), 0);
+        assert_eq!(w.query::<&Cloud>().iter(w).count(), 0);
     }
 
     #[test]
