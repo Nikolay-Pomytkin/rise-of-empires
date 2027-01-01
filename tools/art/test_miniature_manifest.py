@@ -141,13 +141,21 @@ class ManifestTests(unittest.TestCase):
                        frame=(150, 155), anchor=(77., 58.), density=1.25)
             siege = dict(sheet="sprites/units/catapult_{anim}_{layer}.png", directions=8,
                          footprint=6., animations={})
+            # A cargo ship bake must leave the four powered ferries alone.
+            ferry = dict(frames=18, fps=22.5, columns=12, frame=(170, 121), anchor=(85., 42.))
+            guns = {
+                key: dict(siege, sheet=f"sprites/units/{key}_{{anim}}_{{layer}}.png", animations={"row": ferry})
+                for key in ("catapult_modern", "trebuchet_modern", "catapult_type63", "trebuchet_k9")
+            }
+            post.update_manifest([], guns, {})
             post.update_manifest([], {}, {}, afloat=row)
             post.update_manifest([], {"catapult": siege}, {})
             refs = [line for line in out.read_text().splitlines() if post.AFLOAT_SHEET in line]
-            self.assertEqual(refs, [post.clip_line("row", row, 16)] * 10)
+            self.assertEqual(refs, [post.clip_line("row", row, 16)] * 6)
             row["frame"] = (146, 140)
-            post.update_manifest([], {"catapult": siege}, {}, afloat=row)
-            self.assertEqual(out.read_text().count(post.clip_line("row", row, 16)), 10)
+            post.update_manifest([], {"catapult": siege, **guns}, {}, afloat=row)
+            self.assertEqual(out.read_text().count(post.clip_line("row", row, 16)), 6)
+            self.assertEqual(out.read_text().count(post.clip_line("row", ferry, 16)), 4)
 
     def test_partial_bake_can_replace_the_default_citizen(self):
         with tempfile.TemporaryDirectory() as tmp:

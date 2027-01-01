@@ -827,7 +827,7 @@ def main():
 
     manifest_sprites += [(f"{name}_{culture}", *rest) for name, *rest in manifest_sprites if name in ONE_LOOK for culture in CULTURES]
 
-    # Siege engines share one crossing clip. Bake it once, independently
+    # Earlier siege engines share one crossing clip. Bake it once, independently
     # of their land rigs, and propagate its crop to all of them together.
     afloat = None
     if only is None or "afloat" in only:
@@ -1816,7 +1816,8 @@ AFLOAT_SHEET = "sprites/units/afloat_row_{layer}.png"
 
 
 def uses_transport(name):
-    return strip_era(name)[0] in ("catapult", "trebuchet", "catapult_type63", "trebuchet_k9")
+    base, era = strip_era(name)
+    return base in ("catapult", "trebuchet") and era != "modern"
 
 
 def update_manifest(sprites, units, portraits, citizens=None, default_citizen=None, afloat=None):
