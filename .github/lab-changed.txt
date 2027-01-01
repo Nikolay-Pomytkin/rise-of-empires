@@ -1,0 +1,2 @@
+client/src/presentation/naval/tests.rs
+client/src/render/art.rs

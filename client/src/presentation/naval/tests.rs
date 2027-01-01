@@ -213,6 +213,44 @@ fn passengers_finish_the_pull_float_and_resume_or_disembark() {
 }
 
 #[test]
+fn modern_guns_cross_on_loaded_ferries_in_every_heading() {
+    use shared::SignatureArt::{Type63, K9};
+    use UnitLook::{Era, Signature};
+    use UnitType::{Catapult, Trebuchet};
+
+    for (kind, look) in [
+        (Catapult, Era(4)),
+        (Trebuchet, Era(4)),
+        (Catapult, Signature(Type63)),
+        (Trebuchet, Signature(K9)),
+    ] {
+        let mut boat = Boat::with_clips(kind, look, &[Idle, Walk]);
+        let row = boat.visual().looks(&boat.art).unwrap().anim(Row);
+        assert!(!row.here && row.layers.team.is_some() && row.layers.silhouette.is_some());
+        let layers = row.layers.clone();
+        boat.art.arrive(&layers);
+        assert_eq!(boat.advance(Vec2::ZERO, 0.05), (Row, 6, 13));
+        for direction in 0..8 {
+            let step = Vec2::from_angle(locomotion::heading_from_index(direction, 8)) * 0.025;
+            // Let the hull turn onto the new course.
+            for _ in 0..14 {
+                boat.advance(step, 1. / 60.);
+            }
+            let mut seen = [false; 18];
+            // One 0.8 second crossing cycle at 60 fps.
+            for _ in 0..48 {
+                let (clip, heading, frame) = boat.advance(step, 1. / 60.);
+                assert_eq!((clip, heading), (Row, direction));
+                seen[frame] = true;
+            }
+            assert!(seen.into_iter().all(|pose| pose), "{kind:?} {look:?}");
+        }
+        boat.water = false;
+        assert_eq!(boat.advance(Vec2::X * 0.1, 0.05).0, Walk);
+    }
+}
+
+#[test]
 fn a_late_boat_sheet_discards_the_borrowed_land_clock_at_anchor() {
     for kind in [UnitType::Infantry, UnitType::Merchant] {
         let mut boat = Boat::with_clips(kind, 2.into(), &[Idle, Walk]);

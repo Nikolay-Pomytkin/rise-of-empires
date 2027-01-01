@@ -63,7 +63,7 @@ struct AnimDef {
     frame: (u32, u32),
     anchor: (f32, f32),
     /// A sheet of its own, when this animation is not `{anim}` in the
-    /// unit's sheet (a siege engine afloat, the one ship sprite).
+    /// unit's sheet (the cargo ship shared by earlier siege engines).
     #[serde(default)]
     sheet: Option<String>,
     /// Texture pixels per world pixel for that sheet, when it isn't the
@@ -4281,10 +4281,7 @@ mod tests {
         assert!(manifest.units["fishing_boat"]
             .animations
             .contains_key("fish"));
-        // The scout and the soldiers have sheets and a portrait, one look
-        // for every culture. They walk, and row on the water like a citizen.
-        // A siege engine has no boat of its own: on the water it is the
-        // shared ship sheet.
+        // Each Modern gun rides its own ferry. Earlier engines share a ship.
         for (name, unit) in manifest
             .units
             .iter()
@@ -4294,12 +4291,16 @@ mod tests {
                 .animations
                 .get("row")
                 .unwrap_or_else(|| panic!("{name} has no row animation"));
-            assert_eq!(
-                row.sheet.as_deref(),
-                Some("sprites/units/afloat_row_{layer}.png"),
-                "{name}"
-            );
+            let expected = match name.as_str() {
+                "catapult_modern" | "trebuchet_modern" | "catapult_type63" | "trebuchet_k9" => {
+                    format!("sprites/units/{name}_row_{{layer}}.png")
+                }
+                _ => "sprites/units/afloat_row_{layer}.png".to_owned(),
+            };
+            assert_eq!(clip_path(unit, row, "row"), expected, "{name}");
         }
+        // The scout and soldiers have sheets and a portrait. They walk
+        // and row on the water like a citizen.
         for name in ["scout", "infantry", "archer", "cavalry", "mounted_archer"] {
             let sheets = manifest
                 .units
@@ -4640,7 +4641,7 @@ mod tests {
             .chain(manifest.units.values())
             .filter(|look| look.animations.contains_key("walk"))
         {
-            // Siege engines share a separate transport with a slower sail.
+            // Earlier siege engines share a transport with a slower sail.
             if look.animations["row"].sheet.is_some() {
                 check_action_clip(look, "row", 18, 18.0);
             } else {
