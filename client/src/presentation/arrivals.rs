@@ -258,6 +258,118 @@ mod tests {
     }
 
     #[test]
+    fn replay_holds_the_soldier_and_the_fall_then_clears_the_old_picture() {
+        use crate::presentation::{casualties, destruction, fade_the_dead, Fading};
+        use crate::render::Need;
+        use std::time::Duration;
+
+        let mut page = Page::new();
+        page.app
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                Duration::from_millis(50),
+            ))
+            .init_resource::<destruction::DamageArt>()
+            .add_systems(
+                Update,
+                (casualties::animate, fade_the_dead)
+                    .chain()
+                    .after(sync_team_layers),
+            );
+        let world = page.app.world_mut();
+        let server = world.resource::<AssetServer>().clone();
+        let kind = UnitType::Archer;
+        let frames = world.resource_scope(|world, mut layouts: Mut<Assets<TextureAtlasLayout>>| {
+            let mut art = world.resource_mut::<ArtAssets>();
+            let need = Need::Unit(kind, Culture::European, 1.into());
+            art.load_now(&[need].into(), &server, &mut layouts);
+            let look = art.unit(kind, Culture::European, 1).unwrap();
+            let idle = look.anim(CitizenAnim::Idle).layers.clone();
+            let fall = look.fall.as_ref().unwrap().layers.clone();
+            let frames = look.fall.as_ref().unwrap().frames;
+            art.arrive(&idle);
+            art.arrive(&fall);
+            frames
+        });
+        let mut session = world.non_send_mut::<SimSession>();
+        session.watching = crate::replay::tests::short_replay().watching;
+        session.watching.as_mut().unwrap().speed = 2;
+        let mut scene = session.current.clone().unwrap();
+        let [x, _, z] = scene.entities[0].position;
+        scene.entities[0] = crate::dev_capture::scene_piece(
+            page.citizen,
+            PlayerId(1),
+            EntityType::Unit(kind),
+            x,
+            z,
+        );
+        session.show(scene.clone(), true);
+        drop(session);
+        page.app.update();
+        let root = page
+            .app
+            .world()
+            .resource::<VisualMap>()
+            .root(page.citizen)
+            .unwrap();
+        let clock = |page: &Page| page.app.world().get::<CitizenVisual>(root).unwrap().clock;
+        let advance = |page: &mut Page, paused| {
+            page.app
+                .world_mut()
+                .non_send_mut::<SimSession>()
+                .watching
+                .as_mut()
+                .unwrap()
+                .paused = paused;
+            page.app.update();
+        };
+        scene.tick += 1;
+        page.app
+            .world_mut()
+            .non_send_mut::<SimSession>()
+            .show(scene.clone(), false);
+        let before = clock(&page);
+        advance(&mut page, false);
+        assert!((clock(&page) - before - 0.1).abs() < 1e-5);
+        let held = clock(&page);
+        advance(&mut page, true);
+        assert_eq!(clock(&page), held);
+        scene.tick += 1;
+        scene.entities.clear();
+        let world = page.app.world_mut();
+        world
+            .non_send_mut::<SimSession>()
+            .show(scene.clone(), false);
+        let fade = world.spawn((Sprite::default(), Fading { left: 1. })).id();
+        advance(&mut page, false);
+        assert!(page.app.world().get::<casualties::Casualty>(root).is_some());
+        let frame = |page: &Page| {
+            page.app
+                .world()
+                .get::<Sprite>(root)
+                .unwrap()
+                .texture_atlas
+                .as_ref()
+                .unwrap()
+                .index
+        };
+        let first = frame(&page);
+        assert_eq!(first % frames, 0);
+        advance(&mut page, false);
+        let held = frame(&page);
+        assert_ne!(first, held);
+        advance(&mut page, true);
+        assert_eq!(frame(&page), held);
+        assert!((page.app.world().get::<Fading>(fade).unwrap().left - 0.8).abs() < 1e-5);
+        page.app
+            .world_mut()
+            .non_send_mut::<SimSession>()
+            .show(scene, true);
+        advance(&mut page, true);
+        assert!(page.app.world().get_entity(root).is_err());
+        assert!(page.app.world().get_entity(fade).is_err());
+    }
+
+    #[test]
     fn an_engine_uses_its_wreck_when_ready_and_still_smokes_if_it_is_late() {
         use crate::presentation::{casualties, destruction};
         use crate::render::Need;
@@ -852,6 +964,232 @@ mod tests {
         assert_eq!(draw(&mut page, other, false, false), (vec![], 0));
         assert_eq!(draw(&mut page, other, false, false), (vec![Cue::Pick], 1));
         assert_eq!(draw(&mut page, other, false, true), (vec![], 0));
+    }
+
+    #[test]
+    fn an_axe_hit_moves_only_the_worked_tree_and_drops_leaves_from_its_crown() {
+        use crate::presentation::worksite::{finish, shake, Mote};
+        use crate::presentation::{spawn_node, NodeVisuals, SimVisual};
+        use crate::render::pictures::{Cover, Covers};
+        use shared::{BuildingType, CitizenActivity, CitizenState, ResourceType, WorkplaceState};
+
+        let mut page = Page::new();
+        page.arrive(&page.clip(1, CitizenAnim::Chop));
+        page.app
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                std::time::Duration::from_millis(50),
+            ))
+            .add_message::<crate::sound::WorldSound>()
+            .init_resource::<NodeVisuals>()
+            .init_resource::<Covers>()
+            .add_systems(Update, (shake, finish).chain().after(sync_presentation));
+        let world = page.app.world_mut();
+        let session = world.non_send::<SimSession>();
+        let info = session.info.as_ref().unwrap();
+        let mut scene = session.current.clone().unwrap();
+        let mut trees = info.nodes().iter().filter(|node| {
+            node.resource == ResourceType::Wood
+                && info.map().is_land(node.position[0] - 1., node.position[2])
+        });
+        let [other, tree] = std::array::from_fn(|_| *trees.next().unwrap());
+        let [x, _, z] = tree.position;
+        let camp = EntityId(page.citizen.0 + 1);
+        scene.entities[0].position = [x - 1., 0., z];
+        scene.entities[0].citizen = Some(CitizenState {
+            activity: CitizenActivity::Working,
+            building: Some(camp),
+            facing: Some([x, z]),
+        });
+        let mut site = crate::dev_capture::scene_piece(
+            camp,
+            PlayerId(1),
+            EntityType::Building(BuildingType::LumberCamp),
+            x + 3.,
+            z,
+        );
+        site.workplace = Some(WorkplaceState {
+            resource: ResourceType::Wood,
+            workers: 1,
+            slots: 2,
+            city_boost: 0,
+            nodes: vec![other.id, tree.id],
+        });
+        scene.entities.push(site);
+        world.non_send_mut::<SimSession>().show(scene.clone(), true);
+        let [nearby, trunk] = [other, tree].map(|node| {
+            let root = spawn_node(
+                &mut world.commands(),
+                None,
+                &node,
+                shared::Biome::Temperate,
+                true,
+            );
+            world
+                .resource_mut::<NodeVisuals>()
+                .roots
+                .insert(node.id, root);
+            root
+        });
+        world.flush();
+        let rest = *world.get::<Transform>(trunk).unwrap();
+        let image = world.get::<Sprite>(trunk).unwrap().image.id();
+        world
+            .resource::<Covers>()
+            .put(image, Cover::of(&[255; 4], UVec2::ONE));
+        page.app.update();
+        let world = page.app.world_mut();
+        let root = world.resource::<VisualMap>().root(page.citizen).unwrap();
+        world.entity_mut(root).insert(ViewVisibility::VISIBLE);
+        let mut draw = |page: &mut Page, phase: f32, jump| {
+            let world = page.app.world_mut();
+            scene.tick += 1;
+            world.non_send_mut::<SimSession>().show(scene.clone(), jump);
+            world.get_mut::<CitizenVisual>(root).unwrap().clock = phase / 12.5;
+            page.app.update();
+            let world = page.app.world_mut();
+            assert_eq!(
+                world.get::<Transform>(nearby).unwrap().rotation,
+                Quat::IDENTITY
+            );
+            let at = *world.get::<Transform>(trunk).unwrap();
+            assert_eq!(at.translation, rest.translation);
+            let feet = *world.get::<Transform>(root).unwrap();
+            let mut leaves = world.query_filtered::<&Transform, With<Mote>>();
+            let mut count = 0;
+            for leaf in leaves.iter(world) {
+                let p = feet.transform_point(leaf.translation) - rest.translation;
+                assert!((26.0..35.0).contains(&p.y), "{p:?}");
+                count += 1;
+            }
+            (at.rotation, count)
+        };
+        assert_eq!(draw(&mut page, 15.5, false), (rest.rotation, 0));
+        let (turn, count) = draw(&mut page, 15.5, false);
+        assert!(turn.z < 0. && turn.z > -0.015);
+        assert_eq!(count, 0);
+        assert!(draw(&mut page, 17., false).0.z.abs() < turn.z.abs());
+        assert_eq!(draw(&mut page, 57.5, false), (turn, 2));
+        assert_eq!(draw(&mut page, 58., true), (rest.rotation, 0));
+        page.app
+            .world_mut()
+            .get_mut::<SimVisual>(trunk)
+            .unwrap()
+            .revealed = false;
+        assert_eq!(draw(&mut page, 57.5, false), (rest.rotation, 0));
+        assert_eq!(draw(&mut page, 57.5, false), (rest.rotation, 0));
+    }
+
+    #[test]
+    fn a_citizen_guards_between_confirmed_blows_and_falls_standing() {
+        use crate::presentation::{casualties, destruction};
+        use CitizenAnim::{Attack, Idle};
+        let mut page = Page::worker(1);
+        let attack = page.clip(1, Attack);
+        let idle = page.clip(1, Idle);
+        let fall = page.look(1).fall.as_ref().unwrap().layers.clone();
+        page.arrive(&fall);
+        page.app
+            .init_resource::<destruction::DamageArt>()
+            .add_systems(Update, casualties::animate.after(sync_team_layers));
+        let world = page.app.world_mut();
+        let root = world.resource::<VisualMap>().root(page.citizen).unwrap();
+        let mut session = world.non_send_mut::<SimSession>();
+        let mut snapshot = session.current.clone().unwrap();
+        let mut foe = snapshot.entities[0].clone();
+        foe.id = EntityId(page.citizen.0 + 1);
+        foe.owner = Some(PlayerId(2));
+        foe.position[0] += 0.5;
+        snapshot.entities[0].combat = Some(shared::CombatState {
+            target: foe.id,
+            strikes: 0,
+            in_range: true,
+        });
+        snapshot.entities.push(foe);
+        session.show(snapshot.clone(), true);
+        drop(session);
+        // The chopping sheet is available, but the mallet is still loading.
+        assert_eq!(page.drawn(), images(&idle));
+        page.arrive(&attack);
+        for (tick, strikes, pose) in [(1, 0, 0), (2, 1, 9), (5, 1, 13), (11, 1, 0), (32, 2, 9)] {
+            snapshot.tick = tick;
+            snapshot.entities[0].combat.as_mut().unwrap().strikes = strikes;
+            let mut session = page.app.world_mut().non_send_mut::<SimSession>();
+            session.show(snapshot.clone(), false);
+            session.alpha = 0.;
+            drop(session);
+            assert_eq!(page.drawn(), images(&attack));
+            let body = page.app.world().get::<Sprite>(root).unwrap();
+            assert_eq!(body.texture_atlas.as_ref().unwrap().index, pose);
+        }
+        snapshot.tick += 1;
+        snapshot.entities.remove(0);
+        page.app
+            .world_mut()
+            .non_send_mut::<SimSession>()
+            .show(snapshot, false);
+        page.app.update();
+        let body = page.app.world().get::<Sprite>(root).unwrap();
+        assert_eq!(body.image, fall.base);
+        assert_eq!(body.texture_atlas.as_ref().unwrap().index, 0);
+    }
+
+    #[test]
+    fn a_visible_arrow_delays_the_flinch_until_contact() {
+        use crate::arrows::{fly_arrows, loose_arrows, Arrow};
+        use crate::dev_capture::{scene_piece, scene_player};
+        use crate::sound::WorldSound;
+        let mut page = Page::worker(1);
+        page.app
+            .add_message::<WorldSound>()
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                std::time::Duration::from_millis(50),
+            ))
+            .add_systems(
+                Update,
+                (loose_arrows, fly_arrows).chain().after(sync_presentation),
+            );
+        let world = page.app.world_mut();
+        let root = world.resource::<VisualMap>().root(page.citizen).unwrap();
+        let mut session = world.non_send_mut::<SimSession>();
+        let mut snapshot = session.current.clone().unwrap();
+        let [x, _, z] = snapshot.entities[0].position;
+        let mut rival = scene_player(PlayerId(2), "medieval_age");
+        rival.researched_techs.push("archer_2".into());
+        snapshot.players.retain(|p| p.id == PlayerId(1));
+        snapshot.players.push(rival);
+        snapshot.entities.push(scene_piece(
+            EntityId(page.citizen.0 + 1),
+            PlayerId(2),
+            EntityType::Unit(UnitType::Archer),
+            x + 5.,
+            z,
+        ));
+        session.show(snapshot.clone(), true);
+        drop(session);
+        page.app.update();
+        let hp = snapshot.entities[0].health.as_mut().unwrap();
+        hp.0 -= 1;
+        snapshot.entities[1].combat = Some(shared::CombatState {
+            target: page.citizen,
+            strikes: 1,
+            in_range: true,
+        });
+        // The arrow takes 278 ms. The old 240 ms reaction was over by then.
+        for frame in 1..=12 {
+            snapshot.tick += 1;
+            page.app
+                .world_mut()
+                .non_send_mut::<SimSession>()
+                .show(snapshot.clone(), false);
+            page.app.update();
+            let world = page.app.world_mut();
+            assert_eq!(
+                world.query::<&Arrow>().iter(world).count(),
+                usize::from(frame < 6)
+            );
+            let height = world.get::<Transform>(root).unwrap().scale.y;
+            assert_eq!(height < 1., (7..=10).contains(&frame), "frame {frame}");
+        }
     }
 
     #[test]

@@ -859,6 +859,16 @@ class Citizen(ToyCitizen):
             hammer.append(speck)
         self.hammer_hold = Vector((fx - 0.04, fy + 0.28, fz + 0.03))
         self.kits["hammer"] = hammer
+
+        # A joiner's mallet for defence. It needs no bench or flying chips.
+        self.mallet = empty("mallet", parent=root)
+        haft = (0, math.pi / 2, 0)
+        cylinder(.018, .465, (.163, 0, 0), board, verts=10, rot=haft, parent=self.mallet)
+        cylinder(.022, .022, (-.063, 0, 0), m["timber"], rot=haft, parent=self.mallet)
+        box((.115, .11, .22), (.34, 0, 0), m["wood"], parent=self.mallet)
+        for z in (-.079, .079):
+            box((.119, .114, .018), (.34, 0, z), m["timber"], parent=self.mallet)
+        self.kits["attack"] = [self.mallet]
         self._work_kits(m, dust)
         for parts in self.kits.values():
             for part in parts:
@@ -1024,6 +1034,44 @@ class Citizen(ToyCitizen):
             thigh, knee = self._leg_to(x, -hip)
             self.legs[i].rotation_euler = (0, thigh, 0)
             self.knees[i].rotation_euler = (0, knee, 0)
+
+    def _defend(self, t):
+        """Guard, draw over the right shoulder, strike on frame 9 and recoil."""
+        f = (t % 1) * 18
+
+        def stroke(ready, raised, hit, through, lead=0):
+            top = 5 - lead
+            if f < top:
+                return _lerp(ready, raised, _smooth(f / top))
+            if f < 9:
+                return _lerp(raised, hit, _smooth((f - top) / (9 - top)))
+            if f < 10.5:
+                return _lerp(hit, through, _smooth((f - 9) / 1.5))
+            return _lerp(through, ready, _smooth((f - 10.5) / 7.5))
+
+        # Push from the back leg. The chest turns ahead of the arm.
+        shift = stroke(0, -.044, .055, .058, 1.5)
+        hip = stroke(.611, .584, .598, .58, 1.5)
+        lean = stroke(.115, .035, .27, .316, 1)
+        twist = stroke(-.23, -.61, .22, .295, 1)
+        self._stand(hip, lean, twist, feet=(-.166 - shift, .176 - shift))
+        self.body.location.x += shift
+        for leg in self.legs:
+            leg.location.x = shift
+        if hasattr(self, "head"):
+            self.head.rotation_euler = (0, .14 - .8 * lean, -.92 * twist)
+
+        grip = stroke(Vector((.241, -.272, .98)), Vector((.056, -.374, 1.18)),
+                      Vector((.668, -.124, .89)), Vector((.626, -.117, .788)), .45)
+        pitch = stroke(1.16, 2.06, .80, .69)
+        self.mallet.location = grip
+        self.mallet.rotation_euler = (stroke(.05, .06, .50, .55), -pitch, stroke(-.17, .15, .165, .24))
+        self._work_arm(-1, grip, self.mallet.matrix_basis.to_3x3().col[0], (-.4, -1, -.88))
+
+        # Keep the free hand between the face and the opponent.
+        guard = stroke(Vector((.377, .11, 1.086)), Vector((.405, .1, 1.114)),
+                       Vector((.344, .227, 1.00)), Vector((.331, .235, .987)), 1)
+        self._work_arm(1, guard)
 
     def _hammer_stance(self, lean):
         self._stand(self.HAMMER_HIP, lean)
@@ -1305,6 +1353,8 @@ class Citizen(ToyCitizen):
             "sow": self._sow,
             "reap": self._reap,
         }
+        if "attack" in self.kits:
+            poses["attack"] = self._defend
         if anim in poses:
             super().pose("idle", t)
             poses[anim](t)

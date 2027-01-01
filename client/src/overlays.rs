@@ -133,6 +133,7 @@ struct Blocker<'a> {
     size: Vec2,
     anchor: Vec2,
     at: Vec2,
+    unturn: Quat,
 }
 
 impl Blocker<'_> {
@@ -141,7 +142,11 @@ impl Blocker<'_> {
         if !self.rect.contains(p) {
             return false;
         }
-        let n = (p - self.at) / self.size + self.anchor;
+        let mut local = p - self.at;
+        if self.unturn != Quat::IDENTITY {
+            local = (self.unturn * local.extend(0.)).truncate();
+        }
+        let n = local / self.size + self.anchor;
         self.cover.hides(Vec2::new(n.x + 0.5, 0.5 - n.y))
     }
 }
@@ -215,7 +220,12 @@ pub fn update_silhouettes(
             let size = sprite.custom_size?;
             // The whole sprite (the click box is trimmed at the sides).
             let min = at.truncate() - (anchor.as_vec() + Vec2::splat(0.5)) * size;
-            let rect = Rect::from_corners(min, min + size);
+            let mut rect = Rect::from_corners(min, min + size);
+            // A tree pivots about its trunk on a blow. Its farthest corner
+            // can move at most two diagonals times sin(half the angle).
+            if transform.rotation != Quat::IDENTITY {
+                rect = rect.inflate(2. * size.length() * transform.rotation.z.abs());
+            }
             // Off screen, it hides nothing that is on it.
             if view.is_some_and(|view| view.intersect(rect).is_empty()) {
                 return None;
@@ -227,6 +237,7 @@ pub fn update_silhouettes(
                 size,
                 anchor: anchor.as_vec(),
                 at: at.truncate(),
+                unturn: transform.rotation.inverse(),
             })
         })
         .collect();
@@ -355,18 +366,23 @@ mod tests {
         let mut pixels = [0; 16];
         pixels[3] = 255;
         let at = Vec2::new(500.0, -300.0);
-        let blocker = Blocker {
+        let mut blocker = Blocker {
             rect: Rect::from_center_size(at + Vec2::Y * 50.0, Vec2::splat(100.0)),
             depth: 1.0,
             cover: &Cover::of(&pixels, UVec2::splat(2)),
             size: Vec2::splat(100.0),
             anchor: Anchor::BOTTOM_CENTER.as_vec(),
             at,
+            unturn: Quat::IDENTITY,
         };
         assert!(blocker.covers(at + Vec2::new(-25.0, 75.0)));
         for clear in [(25.0, 75.0), (-25.0, 25.0), (25.0, 25.0), (-75.0, 75.0)] {
             assert!(!blocker.covers(at + Vec2::from(clear)), "{clear:?}");
         }
+        let edge = at + Vec2::new(-1., 75.);
+        assert!(blocker.covers(edge));
+        blocker.unturn = Quat::from_rotation_z(-0.022);
+        assert!(!blocker.covers(edge));
     }
 
     #[test]

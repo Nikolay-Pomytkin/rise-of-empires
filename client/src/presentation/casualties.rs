@@ -1,15 +1,17 @@
 //! Visible casualties are detached from picking, commands and health bars.
 //! The body, team paint and any smoke share a lifetime and a fog check.
 use super::{
-    destruction, layers, locomotion, show_frame, ArtAssets, CitizenAnim, CitizenVisual, FogOfWar,
-    GameState, SelectionState, TeamLayer,
+    destruction, effect_step, layers, locomotion, show_frame, snapshots_advanced, ArtAssets,
+    CitizenAnim, CitizenVisual, FogOfWar, GameState, SelectionState, SimSession, TeamLayer,
 };
+use bevy::ecs::system::NonSend;
 use bevy::{prelude::*, sprite::Anchor};
 use shared::PlayerId;
 
 #[derive(Component)]
 pub(crate) struct Casualty {
     elapsed: f32,
+    started: bool,
     owner: Option<PlayerId>,
     grid: Vec2,
     pose: Pose,
@@ -30,7 +32,11 @@ const ENTRY: usize = 7;
 fn kneeling(look: &crate::render::CitizenArt, sprite: &Sprite) -> bool {
     use CitizenAnim::{Attack, DrillKneel, Kneel, Mine, Saw};
     let showing = |clip| look.has(clip) && sprite.image == look.anim(clip).layers.base;
-    if showing(Attack) || showing(Saw) || (look.has(DrillKneel) && showing(Mine)) {
+    // A gunner fires from one knee. A citizen fights standing up.
+    if (!look.has(Saw) && showing(Attack))
+        || showing(Saw)
+        || (look.has(DrillKneel) && showing(Mine))
+    {
         return true;
     }
     [Kneel, DrillKneel].into_iter().any(|clip| {
@@ -94,6 +100,7 @@ impl Casualty {
         };
         Some(Self {
             elapsed: 0.,
+            started: false,
             owner,
             grid: actor.last_grid,
             pose,
@@ -197,6 +204,7 @@ pub(super) fn animate(
         Res<crate::dev_capture::DevCapture>,
     >,
     state: Res<State<GameState>>,
+    session: NonSend<SimSession>,
     fog: Option<Res<FogOfWar>>,
     selection: Res<SelectionState>,
     layouts: Res<Assets<TextureAtlasLayout>>,
@@ -216,7 +224,16 @@ pub(super) fn animate(
     mut paint: Query<(&mut Sprite, &mut Anchor, &TeamLayer), Without<Casualty>>,
     mut smoke: Query<&mut Sprite, (Without<Casualty>, Without<TeamLayer>)>,
 ) {
+    let dt = effect_step(state.get(), &session, time.delta_secs());
+    let replaced = session.watching() && !snapshots_advanced(&session);
     for (entity, mut death, mut body, mut anchor, mut transform, children) in &mut dying {
+        // A body may have waited several frames for a siege stone. Start
+        // on the entry pose and hold the last picture on pause.
+        if death.started {
+            death.elapsed += dt;
+        } else {
+            death.started = true;
+        }
         // Keep each column at a repeatable point in the animation for QA.
         #[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
         if capture
@@ -232,7 +249,8 @@ pub(super) fn animate(
                 1.45
             };
         }
-        if death.elapsed >= death.duration()
+        if replaced
+            || death.elapsed >= death.duration()
             || fog.as_ref().is_some_and(|fog| {
                 !fog.shows(
                     selection.active_player,
@@ -295,9 +313,6 @@ pub(super) fn animate(
                 );
             }
         }
-        if *state.get() != GameState::Paused {
-            death.elapsed += time.delta_secs();
-        }
     }
 }
 
@@ -309,6 +324,7 @@ mod tests {
         Casualty {
             pose,
             elapsed,
+            started: false,
             owner: None,
             grid: Vec2::ZERO,
             position: Vec3::new(2., 3., 12.),

@@ -416,7 +416,13 @@ impl Plugin for PresentationPlugin {
                     crate::rare_sites::sync_rare_sites,
                     show_wonder_tops,
                     crate::crops::grow_crops,
-                    (passage::finish, worksite::finish, sync_team_layers).chain(),
+                    (
+                        passage::finish,
+                        worksite::shake,
+                        worksite::finish,
+                        sync_team_layers,
+                    )
+                        .chain(),
                     seat_scholars,
                     crate::aircraft::park,
                     update_silhouettes,
@@ -564,6 +570,16 @@ pub(crate) fn teardown_match(
     roster.seats.clear();
 }
 
+/// A seek or a load puts the same snapshot on both sides of the picture.
+/// Any flight or fall still in progress belongs to the world we left.
+pub(crate) fn snapshots_advanced(session: &SimSession) -> bool {
+    session
+        .previous
+        .as_ref()
+        .zip(session.current.as_ref())
+        .is_some_and(|(before, now)| before.tick < now.tick)
+}
+
 /// Visual time for effects that can span simulation ticks and replay controls.
 pub(crate) fn effect_step(state: &GameState, session: &SimSession, dt: f32) -> f32 {
     if *state != GameState::InGame {
@@ -624,23 +640,15 @@ pub fn sync_presentation(
         return;
     };
     let alpha = session.alpha.clamp(0.0, 1.0);
-    let advanced = session
-        .previous
-        .as_ref()
-        .is_some_and(|p| p.tick < current.tick);
+    let advanced = snapshots_advanced(&session);
     let battle = strikes::View {
         session: &session,
         current,
         fog: fog.as_deref(),
         viewer: selection.active_player,
     };
-    // The sim stops while paused, so animations hold their current frame.
-    let dt = if *state.get() == GameState::Paused {
-        0.0
-    } else {
-        time.delta_secs()
-    };
-    let passage_dt = effect_step(state.get(), &session, time.delta_secs());
+    // A weapon, its shot and the reaction all run on the same clock.
+    let dt = effect_step(state.get(), &session, time.delta_secs());
     let mut motes = hud.motes.iter().len();
     for entity in &current.entities {
         let current_grid = Vec2::new(entity.position[0], entity.position[2]);
@@ -1001,23 +1009,18 @@ pub fn sync_presentation(
                     .is_some_and(|info| !info.map().is_land(shown.x, shown.y));
                 let walking = if revealed && advanced && !on_water {
                     let start = leaving.filter(|_| !was_revealed);
-                    passage::emerge(&mut citizen, start, shown, passage_dt)
+                    passage::emerge(&mut citizen, start, shown, dt)
                 } else {
                     if citizen.doorstep != Vec2::ZERO {
                         citizen.doorstep = Vec2::ZERO;
                     }
                     shown
                 };
-                let crossing = if revealed && was_revealed && advanced && passage_dt > 0. {
-                    passage::Crossing::begin(
-                        &citizen, &sprite, *anchor, art, shown, on_water, passage_dt,
-                    )
+                let crossing = if revealed && was_revealed && advanced && dt > 0. {
+                    passage::Crossing::begin(&citizen, &sprite, *anchor, art, shown, on_water, dt)
                 } else {
                     None
                 };
-                // Keep the worker's steps, tool and impact on the replay clock.
-                let work_clock =
-                    (citizen.kind == UnitType::Citizen && !on_water).then_some(passage_dt);
                 // A fishing boat at its site faces the fish.
                 let fish = entity
                     .fishing
@@ -1025,12 +1028,6 @@ pub fn sync_presentation(
                     .and_then(|f| session.info.as_ref()?.node(f.node))
                     .map(|fish| Vec2::new(fish.position[0], fish.position[2]));
                 let works = work_anim_at(current, session.info.as_ref(), &farm_stages, entity);
-                // The bow flash belongs to the shell, including at replay speed.
-                let dt = if citizen.look == UnitLook::Signature(shared::SignatureArt::Churruca) {
-                    passage_dt
-                } else {
-                    dt
-                };
                 let impact = animate_citizen(
                     &mut citizen,
                     (sprite.reborrow(), anchor),
@@ -1039,7 +1036,7 @@ pub fn sync_presentation(
                     (walking, on_water, fish, &battle, revealed && advanced),
                     works,
                     throw,
-                    work_clock.unwrap_or(dt),
+                    dt,
                 );
                 if let Some(pose) = staging {
                     pose.turn(&mut citizen, sprite.reborrow(), art);
@@ -1531,8 +1528,8 @@ fn animate_citizen(
             CitizenAnim::Attack
         }
         _ if rolling && !struck && !firing => CitizenAnim::Walk,
-        // Striking: soldiers have an attack of their own, citizens swing
-        // their axes. Only armed ships with their own clip fire afloat.
+        // A citizen puts the work tool down to defend the town.
+        // Only armed ships with their own clip fire afloat.
         _ if foe.is_some()
             && (!on_water || (watercraft(citizen.kind) && looks.has(CitizenAnim::Attack))) =>
         {
@@ -1547,8 +1544,6 @@ fn animate_citizen(
                 CitizenAnim::Walk
             } else if looks.has(CitizenAnim::Attack) {
                 CitizenAnim::Attack
-            } else if citizen.kind == UnitType::Citizen {
-                CitizenAnim::Chop
             } else {
                 CitizenAnim::Idle
             }
@@ -1757,11 +1752,6 @@ fn animate_citizen(
     } else if cutting {
         citizen.clock += dt;
         axe_pose((citizen.clock * sheet.fps) as usize)
-    } else if axe {
-        // In combat citizens also swing the axe. Retain the old two-thirds
-        // of a second per attack loop without the extra woodcutting stroke.
-        citizen.clock += dt;
-        (citizen.clock * 1.5 * SHOULDER as f32) as usize % SHOULDER
     } else if anim == CitizenAnim::Walk && sheet.stride.is_some() {
         locomotion::frame_in_cycle(citizen.gait, sheet.frames)
     } else if let Some(distance) = ride {
@@ -2681,16 +2671,25 @@ fn seat_scholars(
 pub(crate) fn fade_the_dead(
     mut commands: Commands,
     time: Res<Time>,
+    state: Res<State<GameState>>,
+    session: NonSend<SimSession>,
     mut fading: Query<
         (Entity, &mut Fading, &mut Sprite, Option<&Children>),
         Without<crate::arrows::AwaitStone>,
     >,
     mut layers: Query<&mut Sprite, Without<Fading>>,
 ) {
+    // Outside a replay, cancelled sites still clear with the menu open.
+    let dt = if session.watching() {
+        effect_step(state.get(), &session, time.delta_secs())
+    } else {
+        time.delta_secs()
+    };
+    let replaced = session.watching() && !snapshots_advanced(&session);
     for (entity, mut fade, mut sprite, children) in fading.iter_mut() {
         let remaining = fade.left;
-        fade.left -= time.delta_secs();
-        if fade.left <= 0.0 {
+        fade.left -= dt;
+        if replaced || fade.left <= 0.0 {
             commands.entity(entity).despawn();
             continue;
         }

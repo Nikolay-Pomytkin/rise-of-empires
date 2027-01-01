@@ -1,0 +1,86 @@
+[
+  {
+    "name": "Use the chopping clock for citizen attacks",
+    "file": "client/src/presentation/strikes.rs",
+    "old": "UnitType::Citizen | UnitType::Infantry | UnitType::Cavalry, 18",
+    "new": "UnitType::Infantry | UnitType::Cavalry, 18",
+    "tests": "client a_citizen_guards_between_confirmed_blows_and_falls_standing"
+  },
+  {
+    "name": "Treat a citizen defence as a kneeling pose",
+    "file": "client/src/presentation/casualties.rs",
+    "old": "!look.has(Saw) && showing(Attack)",
+    "new": "showing(Attack)",
+    "tests": "client a_citizen_guards_between_confirmed_blows_and_falls_standing"
+  },
+  {
+    "name": "Brace on launch",
+    "file": "client/src/presentation/combat_motion.rs",
+    "old": "if self.reaction.age != 0. || self.reaction.incoming.is_some() {",
+    "new": "if self.reaction.age >= 0. || self.reaction.incoming.is_some() {",
+    "tests": "client a_visible_arrow_delays_the_flinch_until_contact"
+  },
+  {
+    "name": "Release the wrong shot",
+    "file": "client/src/presentation/combat_motion.rs",
+    "old": "if self.reaction.incoming == Some(shot) {",
+    "new": "if self.reaction.incoming != Some(shot) {",
+    "tests": "client a_volley_holds_one_reaction_and_concealment_cancels_it"
+  },
+  {
+    "name": "Ignore hits on riders",
+    "file": "client/src/presentation/combat_motion.rs",
+    "old": "let health = entity.health.filter(|_| shown && !rigid);",
+    "new": "let health = entity.health.filter(|_| shown && !rigid && !mounted);",
+    "tests": "client a_rider_braces_without_restarting_the_stride_or_tipping_a_vehicle"
+  },
+  {
+    "name": "Shake the first tree the camp claimed",
+    "file": "client/src/presentation/worksite.rs",
+    "old": "node.resource == ResourceType::Wood && self.target == at",
+    "new": "node.resource == ResourceType::Wood && self.target != at",
+    "tests": "client an_axe_hit_moves_only_the_worked_tree"
+  },
+  {
+    "name": "Drop both leaves from a fixed height",
+    "file": "client/src/presentation/worksite.rs",
+    "old": "at.transform_point(point.extend(0.)).truncate()",
+    "new": "at.translation.truncate() + Vec2::new(point.x, 50.)",
+    "tests": "client an_axe_hit_moves_only_the_worked_tree"
+  },
+  {
+    "name": "Ignore gaps in the crown",
+    "file": "client/src/presentation/worksite.rs",
+    "old": "if cover.hides(Vec2::new(n.x + 0.5, 0.5 - n.y))",
+    "new": "if !cover.hides(Vec2::new(n.x + 0.5, 0.5 - n.y))",
+    "tests": "client leaves_only_start_on_solid_parts_of_the_crown"
+  },
+  {
+    "name": "Use the resting outline while a tree sways",
+    "file": "client/src/overlays.rs",
+    "old": "if self.unturn != Quat::IDENTITY {",
+    "new": "if self.unturn == Quat::IDENTITY {",
+    "tests": "client opaque_pixels_hide_and_clear_ones_dont"
+  },
+  {
+    "name": "effects run at normal speed throughout a replay",
+    "file": "client/src/presentation.rs",
+    "old": "    let speeds = crate::replay::SPEEDS;\n    dt * speeds[replay.speed.min(speeds.len() - 1)]",
+    "new": "    dt",
+    "tests": "client replay_keeps_the_flash replay_changes_the_speed_of_a_fall replay_holds_the_soldier"
+  },
+  {
+    "name": "the replay only waits when paused and restarted together",
+    "file": "client/src/replay.rs",
+    "old": "if playback.paused || restarted {",
+    "new": "if playback.paused && restarted {",
+    "tests": "client replay_pause_keeps_the_fraction replay_restart_shows_tick_zero"
+  },
+  {
+    "name": "a seek finishes the old volley on the new map",
+    "file": "client/src/presentation.rs",
+    "old": "        .is_some_and(|(before, now)| before.tick < now.tick)",
+    "new": "        .is_some_and(|(before, now)| before.tick <= now.tick)",
+    "tests": "client replay_keeps_the_flash replay_changes_the_speed_of_a_fall replay_holds_the_soldier"
+  }
+]
