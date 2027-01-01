@@ -17,7 +17,7 @@ const FPS: f32 = 27.;
 /// even when the gun's own clock drives the displayed frame.
 fn contact(kind: UnitType, frames: usize) -> Option<usize> {
     match (kind, frames) {
-        (UnitType::Infantry | UnitType::Cavalry, 18) => Some(9),
+        (UnitType::Citizen | UnitType::Infantry | UnitType::Cavalry, 18) => Some(9),
         (UnitType::Archer | UnitType::MountedArcher, 18) => Some(0),
         _ => None,
     }

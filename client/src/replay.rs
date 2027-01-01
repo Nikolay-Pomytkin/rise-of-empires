@@ -56,6 +56,8 @@ pub struct Playback {
     /// Index into [`SPEEDS`].
     pub speed: usize,
     pub paused: bool,
+    /// Let presentation see the replacement before the next tick runs.
+    restarted: bool,
     /// Running on as fast as it goes, to this tick.
     pub jump_to: Option<u64>,
     /// The first tick at which the world was not the one recorded: the
@@ -141,6 +143,7 @@ impl SimSession {
             entry,
             speed: FIRST_SPEED,
             paused: false,
+            restarted: false,
             jump_to: None,
             broken: None,
             whole_map: true,
@@ -184,6 +187,7 @@ impl SimSession {
         };
         playback.jump_to = None;
         playback.jumps += 1;
+        playback.restarted = true;
         let player = self.player;
         self.play_from_the_start(playback, player);
     }
@@ -210,15 +214,21 @@ impl SimSession {
     /// Spend `seconds` of frame time on the replay, at its speed; or a
     /// slice of the frame on a jump ahead.
     pub(crate) fn advance_replay(&mut self, seconds: f32) {
-        let Some(playback) = self.watching.as_ref() else {
+        let now = self.tick();
+        let Some(playback) = self.watching.as_mut() else {
             return;
         };
+        let restarted = std::mem::take(&mut playback.restarted);
         if let Some(target) = playback.jump_to {
             self.jump_ahead(target);
             return;
         }
-        let at_end = self.tick() >= playback.replay.end_tick;
-        if playback.paused || playback.broken.is_some() || at_end {
+        // Hold the exact pose between ticks. Completing the tick here would
+        // move units forward on pause and back again when play resumes.
+        if playback.paused || restarted {
+            return;
+        }
+        if playback.broken.is_some() || now >= playback.replay.end_tick {
             self.accumulator = 0.0;
             self.alpha = 1.0;
             return;
@@ -442,7 +452,7 @@ impl Plugin for ReplayPlugin {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use protocol::replay::{Checkpoint, Order};
     use shared::{GameCommand, SkirmishSetup};
@@ -508,6 +518,11 @@ mod tests {
             entry: MatchId::from_random(1),
         });
         session
+    }
+
+    /// A running replay for tests that supply their own snapshots.
+    pub(crate) fn short_replay() -> SimSession {
+        watch(recorded(20, 20))
     }
 
     fn run_to_the_end(session: &mut SimSession) {
@@ -670,6 +685,35 @@ mod tests {
         assert_eq!(session.tick(), 30);
         assert!(session.watching.as_ref().unwrap().jumps > jumps);
         assert_eq!(session.watching.as_ref().unwrap().broken, None);
+    }
+
+    #[test]
+    fn replay_restart_shows_tick_zero_even_at_top_speed() {
+        let mut session = short_replay();
+        session.watching.as_mut().unwrap().speed = SPEEDS.len() - 1;
+        session.advance_replay(0.05);
+        assert_eq!(session.tick(), 8);
+        session.restart_replay();
+        session.advance_replay(0.05);
+        assert_eq!(session.tick(), 0);
+        assert!(!crate::presentation::snapshots_advanced(&session));
+        session.advance_replay(0.05);
+        assert_eq!(session.tick(), 8);
+    }
+
+    #[test]
+    fn replay_pause_keeps_the_fraction_of_a_tick_on_resume() {
+        let mut session = short_replay();
+        session.advance_replay(0.075);
+        assert_eq!(session.tick(), 1);
+        assert!((session.alpha - 0.5).abs() < 1e-5);
+        session.watching.as_mut().unwrap().paused = true;
+        session.advance_replay(1.);
+        assert!((session.alpha - 0.5).abs() < 1e-5);
+        session.watching.as_mut().unwrap().paused = false;
+        session.advance_replay(0.0125);
+        assert_eq!(session.tick(), 1);
+        assert!((session.alpha - 0.75).abs() < 1e-5);
     }
 
     #[test]

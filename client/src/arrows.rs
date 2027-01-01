@@ -17,7 +17,9 @@ use crate::fog::FogOfWar;
 use crate::game_state::GameState;
 use crate::input::SelectionState;
 use crate::iso::grid_to_screen;
-use crate::presentation::{locomotion, siege, CitizenVisual, VisualMap};
+use crate::presentation::{
+    effect_step, locomotion, siege, snapshots_advanced, CitizenVisual, VisualMap,
+};
 use crate::render::activity::{Activity, AT_REST};
 use crate::render::layers;
 use crate::session::SimSession;
@@ -287,10 +289,11 @@ impl Endpoint {
 #[derive(Component)]
 pub(crate) struct Arrow {
     path: Flight,
+    /// Only a live, visibly hurt target can wait on this shot.
+    brace: Option<Entity>,
     muzzle: Option<Endpoint>,
     target: Endpoint,
     water: bool,
-    naval: bool,
     flip: bool,
     /// The volley's landing, carried by one of its shots. The rest stay quiet.
     landing: Option<Cue>,
@@ -424,7 +427,7 @@ pub fn loose_arrows(
     fog: Option<Res<FogOfWar>>,
     curved_network: Res<crate::render::curved_walls::CurvedWallNetwork>,
     visuals: Res<VisualMap>,
-    poses: Query<(&CitizenVisual, &Transform)>,
+    mut poses: Query<(&mut CitizenVisual, &Transform)>,
     squadrons: Query<&crate::aircraft::Squadron>,
     guns: Query<&Activity>,
     server: Res<AssetServer>,
@@ -440,6 +443,11 @@ pub fn loose_arrows(
     let (Some(current), Some(info)) = (session.current.as_ref(), session.info.as_ref()) else {
         return;
     };
+    // A different strike count after a seek is the new baseline. Comparing
+    // it to the old one would sound a volley even if we discard its shots.
+    if !snapshots_advanced(&session) {
+        seen.clear();
+    }
     let art = art.get_or_insert_with(|| effects::atlas(&server));
     let me = selection.active_player;
     let mut now = HashMap::with_capacity(seen.len());
@@ -689,15 +697,24 @@ pub fn loose_arrows(
             if release.is_some() {
                 path.flight = (0.16 + from.distance(to) * 0.015).min(0.34);
             }
-            let mut projectile = commands.spawn((
+            let mut projectile = commands.spawn_empty();
+            let brace = visuals.root(target.id).filter(|&root| {
+                k == 0
+                    && !water
+                    && target_site.shown(fog.as_deref(), me)
+                    && poses
+                        .get_mut(root)
+                        .is_ok_and(|(mut actor, _)| actor.wait_for_impact(projectile.id()))
+            });
+            projectile.insert((
                 effects::projectile(art, missile),
                 at,
                 Arrow {
                     path,
+                    brace,
                     muzzle,
                     target: target_site,
                     water,
-                    naval: volley.is_some(),
                     flip: (shooter.id.0 as u32 ^ strike ^ k) & 1 == 1,
                     landing: (k == 0).then(|| missile.struck(water)),
                 },
@@ -828,7 +845,7 @@ pub fn fly_arrows(
     selection: Res<SelectionState>,
     fog: Option<Res<FogOfWar>>,
     session: Option<NonSend<SimSession>>,
-    engines: Query<(&CitizenVisual, &Transform), (Without<Arrow>, Without<Effect>)>,
+    mut actors: Query<(&mut CitizenVisual, &Transform), (Without<Arrow>, Without<Effect>)>,
     waiting: Query<(Entity, &AwaitStone)>,
     mut arrows: Query<(
         Entity,
@@ -842,43 +859,35 @@ pub fn fly_arrows(
     mut sounds: MessageWriter<WorldSound>,
 ) {
     let shown = |site: Endpoint| site.shown(fog.as_deref(), selection.active_player);
-    let replaced = session.as_ref().is_some_and(|s| {
-        s.previous
-            .as_ref()
-            .zip(s.current.as_ref())
-            .is_none_or(|(p, n)| p.tick >= n.tick)
-    });
+    let replaced = session.as_ref().is_some_and(|s| !snapshots_advanced(s));
     for (root, victim) in &waiting {
         if replaced || !shown(victim.0) {
             commands.entity(root).despawn();
         }
     }
-    if *state.get() != GameState::InGame {
+    let dt = session.as_ref().map_or(time.delta_secs(), |s| {
+        effect_step(state.get(), s, time.delta_secs())
+    });
+    if !replaced && *state.get() != GameState::InGame {
         return;
     }
-    let dt = time.delta_secs();
     let mut budget = Budget(0);
     for (entity, mut effect, mut sprite, place) in &mut effects {
-        if shown(effect.site) && effect.advance(dt, &mut sprite, place) {
+        if !replaced && shown(effect.site) && effect.advance(dt, &mut sprite, place) {
             budget.0 += usize::from(effect.counts());
         } else {
             commands.entity(entity).despawn();
         }
     }
     for (entity, mut shot, mut transform, sprite, mut visibility, stone) in &mut arrows {
+        if replaced {
+            commands.entity(entity).despawn();
+            continue;
+        }
+        if dt <= 0. {
+            continue;
+        }
         let shot = &mut *shot;
-        let dt = if shot.naval {
-            // Don't finish a salvo over a new replay position or keyframe.
-            if replaced {
-                commands.entity(entity).despawn();
-                continue;
-            }
-            session
-                .as_ref()
-                .map_or(dt, |s| crate::presentation::effect_step(state.get(), s, dt))
-        } else {
-            dt
-        };
         let path = &mut shot.path;
         if let Some(site) = shot.muzzle.take().filter(|s| shown(*s)) {
             let angle = path.at(0.).1;
@@ -906,18 +915,6 @@ pub fn fly_arrows(
         }
         let siege = stone.is_some();
         if let Some(mut stone) = stone {
-            // A jump replaces both snapshots. Drop a pending stone rather
-            // than finishing the old battle over the replacement.
-            if replaced {
-                commands.entity(entity).despawn();
-                continue;
-            }
-            if session
-                .as_ref()
-                .is_some_and(|s| s.watching.as_ref().is_some_and(|w| w.paused))
-            {
-                continue;
-            }
             let Some(before) = stone.elapsed else {
                 stone.elapsed = Some(0.);
                 continue;
@@ -938,7 +935,7 @@ pub fn fly_arrows(
             if before < siege::RELEASE {
                 // Use the actual feet and row on the first empty pose, even
                 // after a shove. Show the stone there for one render frame.
-                if let Some((visual, root)) = stone.engine.and_then(|e| engines.get(e).ok()) {
+                if let Some((visual, root)) = stone.engine.and_then(|e| actors.get(e).ok()) {
                     path.from = root.translation.truncate()
                         + pouch(visual.displayed_heading(), stone.reach, stone.height);
                 }
@@ -968,7 +965,11 @@ pub fn fly_arrows(
         let t = path.age / path.flight;
         if t >= 1.0 {
             commands.entity(entity).despawn();
-            if shown(shot.target) {
+            let visible = shown(shot.target);
+            if let Some((mut actor, _)) = shot.brace.and_then(|root| actors.get_mut(root).ok()) {
+                actor.impact(entity, visible);
+            }
+            if visible {
                 if let Some(cue) = shot.landing {
                     sounds.write(WorldSound {
                         cue,
@@ -1068,6 +1069,107 @@ mod tests {
     }
 
     #[test]
+    fn replay_keeps_the_flash_flight_and_impact_together_and_seeks_silently() {
+        use crate::input::sorties::tests::{airfield, squadron};
+        use shared::{AirPhase, CombatState, WorldSnapshot};
+        use std::time::Duration;
+
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()))
+            .init_asset::<Image>()
+            .init_resource::<SelectionState>()
+            .init_resource::<VisualMap>()
+            .init_resource::<crate::render::curved_walls::CurvedWallNetwork>()
+            .add_message::<WorldSound>()
+            .insert_resource(State::new(GameState::InGame))
+            .insert_non_send(crate::replay::tests::short_replay());
+        let mut systems = Schedule::default();
+        systems.add_systems((loose_arrows, fly_arrows).chain());
+        let mut frame = |world: &mut World, ms| {
+            world
+                .resource_mut::<Time>()
+                .advance_by(Duration::from_millis(ms));
+            systems.run(world);
+            world
+                .resource_mut::<Messages<WorldSound>>()
+                .drain()
+                .map(|s| s.cue)
+                .collect::<Vec<_>>()
+        };
+        let scene = |tick, strikes| {
+            let mut gun = airfield(1, 0.);
+            gun.entity_type = EntityType::Building(BuildingType::AntiAirGun);
+            let mut plane = squadron(2, 3, AirPhase::Raiding);
+            plane.owner = Some(PlayerId(2));
+            plane.position[0] = 4.;
+            gun.combat = Some(CombatState {
+                target: plane.id,
+                in_range: true,
+                strikes,
+            });
+            let mut now = WorldSnapshot::new(tick);
+            now.entities = vec![gun, plane];
+            now
+        };
+        let w = app.world_mut();
+        w.non_send_mut::<SimSession>().show(scene(1, 3), true);
+        assert!(frame(w, 0).is_empty());
+        w.non_send_mut::<SimSession>().show(scene(2, 4), false);
+        w.non_send_mut::<SimSession>()
+            .watching
+            .as_mut()
+            .unwrap()
+            .speed = 0;
+        assert_eq!(frame(w, 40), [Cue::Flak]);
+        assert!(frame(w, 40).is_empty());
+        let age = |w: &mut World| w.query::<&Arrow>().single(w).unwrap().path.age;
+        let has_frame = |w: &mut World, clip: Clip, age| {
+            w.query_filtered::<&Sprite, With<Effect>>()
+                .iter(w)
+                .any(|s| s.rect == clip.frame(age))
+        };
+        // Half speed. The flash was born at the end of the first frame.
+        assert!((age(w) - 0.04).abs() < 1e-5);
+        assert!(has_frame(w, Clip::Flash, 0.02));
+        for (paused, jump_to, broken) in [
+            (true, None, None),
+            (false, Some(8), None),
+            (false, None, Some(2)),
+        ] {
+            let mut session = w.non_send_mut::<SimSession>();
+            let replay = session.watching.as_mut().unwrap();
+            replay.paused = paused;
+            replay.jump_to = jump_to;
+            replay.broken = broken;
+            drop(session);
+            assert!(frame(w, 500).is_empty());
+            assert!((age(w) - 0.04).abs() < 1e-5);
+            assert!(has_frame(w, Clip::Flash, 0.02));
+        }
+        {
+            let mut session = w.non_send_mut::<SimSession>();
+            let replay = session.watching.as_mut().unwrap();
+            replay.broken = None;
+            replay.speed = 2;
+        }
+        // Double speed. The shot lands at 150 ms of replay time.
+        assert_eq!(frame(w, 60), [Cue::Airburst]);
+        assert!(has_frame(w, Clip::Flak, 0.));
+        w.non_send_mut::<SimSession>().show(scene(3, 5), false);
+        assert_eq!(frame(w, 30), [Cue::Flak]);
+        assert!(has_frame(w, Clip::Flak, 0.06));
+        w.non_send_mut::<SimSession>()
+            .watching
+            .as_mut()
+            .unwrap()
+            .paused = true;
+        w.non_send_mut::<SimSession>().show(scene(1, 3), true);
+        assert!(frame(w, 1000).is_empty());
+        assert_eq!(w.query::<&Arrow>().iter(w).count(), 0);
+        assert_eq!(w.query::<&Effect>().iter(w).count(), 0);
+    }
+
+    #[test]
     fn fog_checks_each_end_and_a_pause_freezes_live_effects() {
         use bevy::ecs::system::RunSystemOnce;
         use std::time::Duration;
@@ -1092,10 +1194,10 @@ mod tests {
                 Sprite::default(),
                 Arrow {
                     path: Flight::new(Vec2::ZERO, Vec2::X * 12., 1., Missile::Bullet),
+                    brace: None,
                     muzzle: Some(muzzle),
                     target,
                     water: false,
-                    naval: false,
                     flip: false,
                     landing: Some(Cue::Hit),
                 },
@@ -1251,13 +1353,13 @@ mod tests {
             Sprite::default(),
             Arrow {
                 path: Flight::new(Vec2::ZERO, Vec2::X, 1., shell),
+                brace: None,
                 muzzle: None,
                 target: Endpoint {
                     grid: Vec2::ZERO,
                     owner: None,
                 },
                 water: false,
-                naval: false,
                 flip: false,
                 landing: None,
             },
