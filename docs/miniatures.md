@@ -26,13 +26,20 @@ Infantry and the archer line have regional uniforms in all four eras. Horsemen, 
 
 Each empire has an [earlier signature unit](reviews/signature-units/) and a [Modern Age signature unit](reviews/modern-signatures/). Where they belong to different lines, keep the earlier one in service while researching the other. Compare the same line on two teams, advance the age, then research the next upgrade. Only the upgrade should replace the model. Its training card, selection portrait, team colour and falling pose should agree with the unit on the field.
 
-Each fall has 15 poses in eight directions, with separate base and team layers. Select `fall` in the roster viewer to inspect it. For kneeling gunners, compare `fall from aim` with the standing fall. The first seven poses differ, then both end on the same beat. The client plays it once, then holds the last pose on the ground. Falling units lose picking, bars and occlusion overlays immediately. Ships and embarked units sink using their last displayed atlas cell. Vehicles leave a smoking wreck.
+Each fall has 15 poses in eight directions, with separate base and team layers. Select `fall` in the roster viewer. Compare it with `fall from aim` for kneeling gunners or `fall from work` for citizens. The first seven poses differ, then both versions land on the same beat. The client plays the fall once and holds the last pose on the ground. Falling units lose picking, bars and occlusion overlays immediately. Ships and embarked units sink using their last displayed atlas cell.
+
+Watch how the tank turret and the siege cannon's wheels come to rest. This comparison plays the sprite sheets at half speed.
+
+![Tank and siege cannon wrecks before and after the change](vehicle-wrecks.webp)
 
 ## Check in a match
 
 - Watch resting infantry turn their heads and breathe. Compare a mounted unit waiting on land with a ship sitting at anchor. Their idle loops have 12 and 18 poses respectively.
+- Order infantry, a knight and a tank to reverse course. All three should turn through intermediate headings. The tank should finish last. Repeat across the boundary between the first and last headings.
+- Move a builder away from the saw and an Industrial miner away from the drill. Each should rise in place before stepping out. A worker killed while kneeling should fall directly from that pose.
+- Have a tank or field gun destroy its target in one shot. Watch for one recoil, then a return to rest. A new move order should take effect immediately.
+- Check both airfields for a single moving windsock. Watch the Modern radar and smelter smoke through a full loop.
 - Inspect a horse behind its stable fence, a worker at a market stall and the pigs in a farm pen. Each should move on every match tick, with no jump at the loop boundary.
-
 - On open ground a citizen travels 2.625 tiles per second. The same distance gives the same pose at any speed. Check the transition onto a road, a turn across the heading seam and an order to work midway through a stride.
 - Pick a rider and watch a diagonal pair of hooves. When the unit embarks, only the rowing clip should remain. Check that both hands follow the handles when the rower leans back, and the blades lift at rest. Siege units use the shared transport on water.
 - Select two teams with similar dark clothing. Inspect the portrait, occlusion silhouette, selection ring and moving layers as the units pass behind a building. Repeat with the same unit type after an upgrade.
