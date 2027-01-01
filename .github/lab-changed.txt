@@ -1,0 +1,4 @@
+client/src/presentation.rs
+client/src/presentation/destruction.rs
+client/src/presentation/destruction/breach.rs
+client/src/render/curved_walls.rs

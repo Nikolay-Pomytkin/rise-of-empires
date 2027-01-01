@@ -1,0 +1,30 @@
+[
+  {
+    "file": "client/src/presentation/destruction.rs",
+    "name": "skip stretches without a post",
+    "old": "if kind.is_wonder() || !view.revealed || view.construction.is_some() {",
+    "new": "if kind.is_wonder() || !view.revealed || view.hide_post || view.construction.is_some() {",
+    "tests": "client a_breach_opens"
+  },
+  {
+    "file": "client/src/presentation.rs",
+    "name": "wait for a lethal shot to land",
+    "old": "if fade && advanced && !wall {",
+    "new": "if fade && advanced {",
+    "tests": "client a_breach_opens"
+  },
+  {
+    "file": "client/src/presentation/destruction/breach.rs",
+    "name": "leave masonry across the path",
+    "old": "0.48 + 0.24 * random()",
+    "new": "0.08 + 0.24 * random()",
+    "tests": "client both_edges_tumble"
+  },
+  {
+    "file": "client/src/presentation/destruction.rs",
+    "name": "drop masonry when a construction site is cancelled",
+    "old": "if kind.is_wonder() || !view.revealed || view.construction.is_some() {",
+    "new": "if kind.is_wonder() || !view.revealed {",
+    "tests": "client only_a_visible_finished_gate"
+  }
+]
