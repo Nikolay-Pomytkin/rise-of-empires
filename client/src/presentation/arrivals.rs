@@ -1135,10 +1135,25 @@ mod tests {
 
     #[test]
     fn a_visible_arrow_delays_the_flinch_until_contact() {
-        use crate::arrows::{fly_arrows, loose_arrows, Arrow};
+        incoming_arrow(None);
+    }
+
+    #[test]
+    fn a_melee_blow_takes_priority_over_an_arrow() {
+        incoming_arrow(Some(1));
+        incoming_arrow(Some(3));
+    }
+
+    fn incoming_arrow(melee: Option<u32>) {
+        use crate::arrows::{fly_arrows, loose_arrows, Arrow, Effect};
         use crate::dev_capture::{scene_piece, scene_player};
         use crate::sound::WorldSound;
         let mut page = Page::worker(1);
+        if melee.is_some() {
+            page.load(&[1, 2]);
+            page.arrive(&page.clip(2, CitizenAnim::Idle));
+            page.arrive(&page.clip(2, CitizenAnim::Attack));
+        }
         page.app
             .add_message::<WorldSound>()
             .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
@@ -1164,6 +1179,15 @@ mod tests {
             x + 5.,
             z,
         ));
+        if melee.is_some() {
+            snapshot.entities.push(scene_piece(
+                EntityId(page.citizen.0 + 2),
+                PlayerId(2),
+                EntityType::Unit(UnitType::Citizen),
+                x + 0.5,
+                z,
+            ));
+        }
         session.show(snapshot.clone(), true);
         drop(session);
         page.app.update();
@@ -1177,6 +1201,14 @@ mod tests {
         // The arrow takes 278 ms. The old 240 ms reaction was over by then.
         for frame in 1..=12 {
             snapshot.tick += 1;
+            if melee == Some(frame) {
+                snapshot.entities[0].health.as_mut().unwrap().0 -= 1;
+                snapshot.entities[2].combat = snapshot.entities[1].combat;
+            }
+            if melee.is_none() {
+                // Travel across the line of fire during the flight.
+                snapshot.entities[0].position[2] += 0.09;
+            }
             page.app
                 .world_mut()
                 .non_send_mut::<SimSession>()
@@ -1187,8 +1219,23 @@ mod tests {
                 world.query::<&Arrow>().iter(world).count(),
                 usize::from(frame < 6)
             );
-            let height = world.get::<Transform>(root).unwrap().scale.y;
-            assert_eq!(height < 1., (7..=10).contains(&frame), "frame {frame}");
+            let body = *world.get::<Transform>(root).unwrap();
+            let contact = melee.unwrap_or(6);
+            assert_eq!(
+                body.scale.y < 1.,
+                frame > contact && frame <= contact + 4,
+                "frame {frame}, melee {melee:?}"
+            );
+            if frame == 6 && melee.is_none() {
+                let site = world
+                    .query_filtered::<&Transform, With<Effect>>()
+                    .single(world)
+                    .unwrap();
+                assert_eq!(
+                    site.translation.truncate(),
+                    body.translation.truncate() + Vec2::Y * 18.
+                );
+            }
         }
     }
 

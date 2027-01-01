@@ -99,6 +99,7 @@ pub(super) struct Reaction {
     // A visible loss of health can be claimed by one projectile on
     // that frame. A later volley must not postpone it a second time.
     incoming: Option<Entity>,
+    fresh: bool,
 }
 
 impl Reaction {
@@ -108,10 +109,12 @@ impl Reaction {
             age: RESET,
             lean: 0.,
             incoming: None,
+            fresh: false,
         }
     }
 
     fn sample(&mut self, health: Option<(u32, u32)>, heading: f32, dt: f32) -> f32 {
+        self.fresh = false;
         let before = std::mem::replace(&mut self.health, health);
         let (Some((was, max)), Some((now, cap))) = (before, health) else {
             self.age = RESET;
@@ -126,13 +129,20 @@ impl Reaction {
         if self.incoming.is_some() {
             return 0.;
         }
-        self.age = (self.age + dt).min(RESET);
+        // At high replay speeds a single frame can span the whole flinch.
+        // Give the impact one frame at full weight before recovering.
+        self.age = if self.age == 0. && dt >= SETTLED {
+            BRACE
+        } else {
+            (self.age + dt).min(RESET)
+        };
         if now < was && self.age >= RESET {
             // Brace back from the displayed facing, never from the position
             // of an unseen attacker. Keep that direction through a turn.
             let (sin, cos) = heading.sin_cos();
             self.lean = (cos - sin).clamp(-1., 1.);
             self.age = 0.;
+            self.fresh = true;
         }
         if self.age < BRACE {
             ease(self.age / BRACE)
@@ -143,10 +153,21 @@ impl Reaction {
 }
 
 impl CitizenVisual {
+    /// A sword has already landed. No shot, even one still in flight,
+    /// should delay this reaction or trigger it a second time.
+    pub(super) fn melee_impact(&mut self) {
+        self.reaction.incoming = None;
+        self.reaction.fresh = false;
+    }
+
+    pub(crate) fn awaiting(&self, shot: Entity) -> Option<Vec2> {
+        (self.reaction.incoming == Some(shot)).then_some(self.last_grid)
+    }
+
     /// Called after health was sampled, while the first pose of a hit
     /// is still at rest. No change in health means no reaction to delay.
     pub(crate) fn wait_for_impact(&mut self, shot: Entity) -> bool {
-        if self.reaction.age != 0. || self.reaction.incoming.is_some() {
+        if !self.reaction.fresh || self.reaction.incoming.is_some() {
             return false;
         }
         self.reaction.incoming = Some(shot);
@@ -234,6 +255,17 @@ impl CitizenVisual {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_eightfold_replay_still_shows_the_hit_at_thirty_fps() {
+        let mut hit = Reaction::new(Some((100, 100)));
+        let dt = 8. / 30.;
+        let mut frame = |dt| hit.sample(Some((85, 100)), 0., dt);
+        assert_eq!(frame(dt), 0.);
+        assert_eq!(frame(dt), 1.);
+        assert_eq!(frame(0.), 1.);
+        assert_eq!(frame(dt), 0.);
+    }
 
     #[test]
     fn concentrated_fire_cannot_reverse_a_brace_or_hold_it_down() {

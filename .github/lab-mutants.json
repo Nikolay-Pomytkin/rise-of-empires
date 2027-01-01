@@ -1,0 +1,51 @@
+[
+  {
+    "name": "Skip the first impact at high speed",
+    "file": "client/src/presentation/combat_motion.rs",
+    "old": "self.age == 0. && dt >= SETTLED",
+    "new": "self.age == 0. && dt >= 1.",
+    "tests": "client an_eightfold_replay_still_shows_the_hit"
+  },
+  {
+    "name": "Let arrows delay a sword strike",
+    "file": "client/src/presentation.rs",
+    "old": "actor.melee_impact();",
+    "new": "let _ = actor;",
+    "tests": "client a_melee_blow_takes_priority"
+  },
+  {
+    "name": "Land behind the moving unit",
+    "file": "client/src/arrows.rs",
+    "old": "path.to = body.translation.truncate() + Vec2::Y * STRIKE_HEIGHT;",
+    "new": "let _ = body;",
+    "tests": "client a_visible_arrow_delays_the_flinch_until_contact"
+  },
+  {
+    "name": "Fall from a kneeling stance during citizen combat",
+    "file": "client/src/presentation/casualties.rs",
+    "old": "kind != shared::UnitType::Citizen && showing(Attack)",
+    "new": "showing(Attack)",
+    "tests": "client a_citizen_guards_between_confirmed_blows_and_falls_standing"
+  },
+  {
+    "name": "Flinch too soon",
+    "file": "client/src/presentation/combat_motion.rs",
+    "old": "if !self.reaction.fresh || self.reaction.incoming.is_some() {",
+    "new": "if self.reaction.fresh || self.reaction.incoming.is_some() {",
+    "tests": "client a_visible_arrow_delays_the_flinch_until_contact"
+  },
+  {
+    "name": "an idle soldier after a seek forgets all its earlier shots",
+    "file": "client/src/presentation/strikes.rs",
+    "old": "if let Some(seen) = self.0.replace(c.strikes) {",
+    "new": "if let Some(seen) = self.0.replace(c.strikes).or(Some(0)) {",
+    "tests": "client an_idle_archer_after_a_seek"
+  },
+  {
+    "name": "a real first hit after a seek is lost",
+    "file": "client/src/presentation/strikes.rs",
+    "old": "c.strikes != 0\n                && entity_of(prev, c.target)",
+    "new": "c.strikes == 0\n                && entity_of(prev, c.target)",
+    "tests": "client an_idle_archer_after_a_seek"
+  }
+]

@@ -47,6 +47,7 @@ mod worksite;
 
 pub(crate) use construction::interpolated as construction_progress;
 use construction::{Site, Worksites};
+pub(crate) use strikes::StrikeCount;
 
 #[derive(Resource, Clone)]
 pub struct MapExtents {
@@ -650,6 +651,7 @@ pub fn sync_presentation(
     // A weapon, its shot and the reaction all run on the same clock.
     let dt = effect_step(state.get(), &session, time.delta_secs());
     let mut motes = hud.motes.iter().len();
+    let mut melee = Vec::new();
     for entity in &current.entities {
         let current_grid = Vec2::new(entity.position[0], entity.position[2]);
         let mut leaving = None;
@@ -943,6 +945,7 @@ pub fn sync_presentation(
                 site,
                 season,
                 ring_tint,
+                !advanced && session.watching() && current.tick > 0,
             );
             let wonder_art = def
                 .filter(|def| def.is_wonder())
@@ -1054,6 +1057,8 @@ pub fn sync_presentation(
                 }
                 if !revealed {
                     citizen.attacks.conceal();
+                } else if let Some(target) = citizen.attacks.melee_contact(current.tick) {
+                    melee.push(target);
                 }
                 citizen.react(transform.reborrow(), entity, art, revealed, advanced, dt);
                 if citizen.kind == UnitType::Scout {
@@ -1118,6 +1123,15 @@ pub fn sync_presentation(
         }
     }
 
+    // Sample every survivor's health before matching the blows. A sword
+    // and an arrow can strike together in either entity order.
+    for victim in melee {
+        if let Some(root) = map.root(victim) {
+            if let Ok((_, _, _, _, Some((mut actor, _)))) = roots.get_mut(root) {
+                actor.melee_impact();
+            }
+        }
+    }
     // Every current id now has a link. Only search for removals on frames
     // that actually have some; snapshots are in entity-id order.
     if map.entities.len() == current.entities.len() {
@@ -2151,6 +2165,7 @@ fn spawn_visual(
     site: Site,
     season: f32,
     ring_tint: Option<Color>,
+    after_seek: bool,
 ) -> VisualLink {
     let mut footprint = footprint_px(entity.entity_type);
     let tint = team_tint(entity.owner);
@@ -2284,7 +2299,7 @@ fn spawn_visual(
                     look,
                     next_look: None,
                     held: false,
-                    attacks: strikes::Playback::new(entity.combat),
+                    attacks: strikes::Playback::new(entity.combat, after_seek),
                     reaction: combat_motion::Reaction::new(entity.health.filter(|_| revealed)),
                 },
                 root_sprite.clone(),

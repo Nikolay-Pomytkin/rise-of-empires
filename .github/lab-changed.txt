@@ -1,0 +1,15 @@
+client/src/aircraft.rs
+client/src/arrows.rs
+client/src/overlays.rs
+client/src/presentation.rs
+client/src/presentation/arrivals.rs
+client/src/presentation/casualties.rs
+client/src/presentation/combat_motion.rs
+client/src/presentation/land_motion.rs
+client/src/presentation/naval/tests.rs
+client/src/presentation/strikes.rs
+client/src/presentation/worksite.rs
+client/src/render/activity.rs
+client/src/render/art.rs
+client/src/render/sunlight/wake.rs
+client/src/replay.rs

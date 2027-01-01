@@ -5,7 +5,8 @@ use bevy::prelude::Vec2;
 use shared::{CombatState, EntityId, EntitySnapshot, PlayerId, UnitType, WorldSnapshot};
 
 use super::{
-    attack_pose, combat_motion, grid_of, CitizenAnim, CitizenVisual, FogOfWar, SimSession,
+    attack_pose, combat_motion, entity_of, grid_of, CitizenAnim, CitizenVisual, FogOfWar,
+    SimSession,
 };
 use crate::render::SheetAnim;
 
@@ -60,9 +61,64 @@ impl View<'_> {
     }
 }
 
+/// Idle snapshots omit the strike count. A newly raised soldier starts
+/// at zero, but one found idle after a seek may already have fought.
+#[derive(Clone, Copy)]
+pub(crate) struct StrikeCount(Option<u32>);
+
+impl Default for StrikeCount {
+    fn default() -> Self {
+        Self(Some(0))
+    }
+}
+
+impl StrikeCount {
+    pub(crate) fn new(combat: Option<CombatState>, after_seek: bool) -> Self {
+        Self(combat.map(|c| c.strikes).or((!after_seek).then_some(0)))
+    }
+
+    /// The pose and its missile must agree on whether a shot was fired.
+    pub(crate) fn observe(
+        &mut self,
+        actor: &EntitySnapshot,
+        previous: Option<&WorldSnapshot>,
+        now: &WorldSnapshot,
+    ) -> u32 {
+        let Some(c) = actor.combat else {
+            return 0;
+        };
+        if let Some(seen) = self.0.replace(c.strikes) {
+            return c.strikes.wrapping_sub(seen);
+        }
+        // Reacquiring during cooldown also exposes the old count. If we
+        // missed a tick, its snapshot may still supply the missing count.
+        let Some(prev) = previous.filter(|p| p.tick < now.tick && c.in_range) else {
+            return 0;
+        };
+        let Some(shooter) = entity_of(prev, actor.id) else {
+            return 0;
+        };
+        if let Some(before) = shooter.combat {
+            return c.strikes.wrapping_sub(before.strikes);
+        }
+        // Without a count, require fresh damage or a death. Show only one
+        // shot, even if a tower has loosed hundreds since the match began.
+        u32::from(
+            c.strikes != 0
+                && entity_of(prev, c.target).is_some_and(|old| {
+                    entity_of(now, c.target).is_none_or(|new| {
+                        old.health
+                            .zip(new.health)
+                            .is_some_and(|(a, b)| a.1 == b.1 && b.0 < a.0)
+                    })
+                }),
+        )
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Playback {
-    seen: u32,
+    seen: StrikeCount,
     contact: Option<(EntityId, u64)>,
     /// Direction of the last visible foe in reach, even if two ticks run
     /// between frames and both retained snapshots have lost the victim.
@@ -72,6 +128,7 @@ pub(super) struct Playback {
 
 struct Blow {
     tick: u64,
+    melee: Option<EntityId>,
     alpha: f32,
     aim: Vec2,
     cooldown: u32,
@@ -96,16 +153,24 @@ impl Playback {
         self.blow.is_some() || self.last_aim.is_some()
     }
 
-    pub fn new(combat: Option<CombatState>) -> Self {
+    pub fn new(combat: Option<CombatState>, after_seek: bool) -> Self {
         Self {
-            seen: combat.map_or(0, |c| c.strikes),
+            seen: StrikeCount::new(combat, after_seek),
             ..Self::default()
         }
     }
 
+    pub(super) fn melee_contact(&self, tick: u64) -> Option<EntityId> {
+        self.blow.as_ref().filter(|blow| blow.tick == tick)?.melee
+    }
+
     /// At low frame rates we may first see the fatal strike one tick late.
     /// Require its actual counter, the same visible opponent, and a death.
-    fn missed_kill(&self, previous: &WorldSnapshot, actor: &EntitySnapshot) -> Option<(u32, Vec2)> {
+    fn missed_kill(
+        &self,
+        previous: &WorldSnapshot,
+        actor: &EntitySnapshot,
+    ) -> Option<(CombatState, Vec2)> {
         let (target, tick) = self.contact?;
         let aim = self.last_aim?;
         if !matches!(previous.tick.checked_sub(tick), Some(1..=3)) {
@@ -118,10 +183,10 @@ impl Playback {
         let strike = previous.entities[i].combat?;
         (strike.target == target
             && strike.in_range
-            && strike.strikes != self.seen
+            && Some(strike.strikes) != self.seen.0
             && actor.combat.is_none_or(|c| c.strikes == strike.strikes)
             && grid_of(previous, target).is_none())
-        .then_some((strike.strikes, aim))
+        .then_some((strike, aim))
     }
 
     pub fn sample(
@@ -138,15 +203,18 @@ impl Playback {
         // A load, seek or keyframe replaces the snapshots. Never replay a
         // strike already in progress in the replacement.
         if previous.is_none() {
-            *self = Self::new(entity.combat);
+            *self = Self::new(entity.combat, view.session.watching() && now.tick > 0);
         }
         let timing = timing.filter(|_| !on_water);
         let missed = previous
             .filter(|_| matches!(timing, Some(Timing::Stroke(1..) | Timing::Gun { .. })))
             .and_then(|p| self.missed_kill(p, entity));
-        let count = entity.combat.map(|c| c.strikes).or(missed.map(|(n, _)| n));
-        let struck = count.is_some_and(|n| n != self.seen);
-        self.seen = count.unwrap_or(self.seen);
+        let struck = if let Some((strike, _)) = missed {
+            self.seen.0 = Some(strike.strikes);
+            true
+        } else {
+            self.seen.observe(entity, previous, now) > 0
+        };
         let target = attack_pose(
             &mut self.contact,
             entity.combat,
@@ -183,16 +251,23 @@ impl Playback {
             {
                 pose.foe = previous.and_then(|prev| view.visible(prev, id));
             }
+            let def = view
+                .session
+                .info
+                .as_ref()
+                .and_then(|info| info.unit_def_of(entity.owner, kind));
             self.blow = pose.foe.map(|foe| Blow {
                 tick: now.tick,
+                melee: if matches!(timing, Timing::Stroke(1..))
+                    && def.is_none_or(|d| !d.is_ranged())
+                {
+                    missed.map(|(c, _)| c.target).or(target)
+                } else {
+                    None
+                },
                 alpha: view.session.alpha,
                 aim: foe - shown,
-                cooldown: view
-                    .session
-                    .info
-                    .as_ref()
-                    .and_then(|info| info.unit_def_of(entity.owner, kind))
-                    .map_or(0, |def| def.attack_cooldown_ticks),
+                cooldown: def.map_or(0, |d| d.attack_cooldown_ticks),
             });
         }
         let Some(blow) = &self.blow else {
@@ -305,6 +380,38 @@ mod tests {
                 contact(kind, 18).map(Timing::Stroke),
             )
         }
+    }
+
+    #[test]
+    fn an_idle_archer_after_a_seek_holds_its_pose_until_a_hit() {
+        let mut f = Fight::new(UnitType::Archer);
+        f.session.watching = crate::replay::tests::short_replay().watching;
+        let mut fight = f.actor.combat.take().unwrap();
+        fight.strikes = 7;
+        // A replacement can keep an existing visual or spawn it anew.
+        f.session.previous = Some(f.world.clone());
+        assert!(!f.show(None).struck);
+        f.world.tick += 1;
+        f.actor.combat = Some(fight);
+        let guard = f.show(None);
+        assert!(!guard.struck);
+        assert_eq!(guard.frame, Some(LAST));
+        f.playback = Playback::new(None, true);
+        assert!(!f.show(None).struck);
+        // The same counter with fresh damage on the first visible tick.
+        f.playback = Playback::new(None, true);
+        f.world.entities[1].health.as_mut().unwrap().0 -= 1;
+        let release = f.show(None);
+        assert!(release.struck);
+        assert_eq!(release.frame, Some(0));
+        assert_eq!(f.playback.melee_contact(f.world.tick), None);
+        assert!(!f.show(None).struck);
+        // A lethal hit leaves only the previous picture to aim at.
+        f.playback = Playback::new(None, true);
+        f.world.entities.remove(1);
+        let kill = f.show(None);
+        assert!(kill.struck);
+        assert_eq!(kill.foe, Some(Vec2::X));
     }
 
     #[test]
