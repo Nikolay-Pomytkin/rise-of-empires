@@ -25,14 +25,39 @@ pub(crate) struct Casualty {
 const FALL: usize = 15;
 const ENTRY: usize = 7;
 
+/// A missing clip can borrow another sheet. Read the image on screen,
+/// including how far a worker got through lowering or raising a tool.
+fn kneeling(look: &crate::render::CitizenArt, sprite: &Sprite) -> bool {
+    use CitizenAnim::{Attack, DrillKneel, Kneel, Mine, Saw};
+    let showing = |clip| look.has(clip) && sprite.image == look.anim(clip).layers.base;
+    if showing(Attack) || showing(Saw) || (look.has(DrillKneel) && showing(Mine)) {
+        return true;
+    }
+    [Kneel, DrillKneel].into_iter().any(|clip| {
+        let frames = look.anim(clip).frames;
+        showing(clip)
+            && sprite
+                .texture_atlas
+                .as_ref()
+                .is_some_and(|a| a.index % frames >= frames / 2)
+    })
+}
+
 enum Pose {
     Fall {
         sheet: crate::render::SheetAnim,
         row: usize,
         kneeling: bool,
+        vehicle: bool,
     },
-    Wreck,
+    Tilt,
     Sink(Option<TextureAtlas>),
+}
+
+impl Pose {
+    fn wreck(&self) -> bool {
+        matches!(self, Self::Tilt | Self::Fall { vehicle: true, .. })
+    }
 }
 
 impl Casualty {
@@ -51,19 +76,21 @@ impl Casualty {
             .looks(art)
             .and_then(|look| look.fall.as_ref().map(|s| (look, s)))
         {
-            if !sheet.here {
+            if sheet.here {
+                Pose::Fall {
+                    sheet: sheet.clone(),
+                    row: locomotion::direction_of(actor.displayed_heading(), sheet.directions),
+                    kneeling: sheet.frames == FALL + ENTRY && kneeling(look, sprite),
+                    vehicle: actor.vehicle(),
+                }
+            } else if actor.vehicle() {
+                // Keep the living sprite if the wreck is still downloading.
+                Pose::Tilt
+            } else {
                 return None;
             }
-            // Use the actual image. An attack still downloading can be
-            // represented by a standing idle, even with anim == Attack.
-            Pose::Fall {
-                sheet: sheet.clone(),
-                row: locomotion::direction_of(actor.displayed_heading(), sheet.directions),
-                kneeling: sheet.frames == FALL + ENTRY
-                    && sprite.image == look.anim(CitizenAnim::Attack).layers.base,
-            }
         } else {
-            Pose::Wreck
+            Pose::Tilt
         };
         Some(Self {
             elapsed: 0.,
@@ -80,8 +107,8 @@ impl Casualty {
 
     fn duration(&self) -> f32 {
         match self.pose {
+            Pose::Fall { vehicle: true, .. } | Pose::Tilt => 5.0,
             Pose::Fall { .. } => 4.2,
-            Pose::Wreck => 5.0,
             Pose::Sink(_) => 1.65,
         }
     }
@@ -101,6 +128,7 @@ impl Casualty {
                 sheet,
                 row,
                 kneeling,
+                vehicle,
             } => {
                 let last = if sheet.frames == FALL + ENTRY {
                     FALL - 1
@@ -116,11 +144,17 @@ impl Casualty {
                 transform.rotation = Quat::IDENTITY;
                 transform.scale = Vec3::ONE;
                 show_frame(&mut *sprite, anchor, sheet, *row, frame, 0.);
+                if *vehicle {
+                    // Let the flash clear before the paint burns away.
+                    let burn = ((t - 0.12) / 0.42).clamp(0., 1.);
+                    sprite.color =
+                        Color::srgb(1. - 0.42 * burn, 1. - 0.48 * burn, 1. - 0.53 * burn);
+                }
                 if step == last {
                     transform.translation.z = layers::GROUND_DECAL + 0.1;
                 }
             }
-            Pose::Wreck => {
+            Pose::Tilt => {
                 let hit = (t / 0.42).min(1.);
                 transform.rotation = Quat::from_rotation_z(-0.14 * hit);
                 transform.translation.y -= 0.06 * self.size.y * hit;
@@ -147,7 +181,7 @@ impl Casualty {
                 opacity *= 1.0 - 0.45 * q;
             }
         }
-        if !matches!(self.pose, Pose::Wreck) {
+        if !self.pose.wreck() {
             sprite.color = self.colour;
         }
         sprite.color.set_alpha(opacity);
@@ -224,7 +258,7 @@ pub(super) fn animate(
                 layer.custom_size = body.custom_size;
                 layer.texture_atlas = body.texture_atlas.clone();
                 *pivot = *anchor;
-                let marking = if matches!(death.pose, Pose::Wreck) {
+                let marking = if death.pose.wreck() {
                     (1. - t * 2.5).max(0.)
                 } else {
                     1.
@@ -232,7 +266,7 @@ pub(super) fn animate(
                 layer.color = team.tint.with_alpha(alpha * marking);
             }
         }
-        if matches!(death.pose, Pose::Wreck) {
+        if death.pose.wreck() {
             let rect = destruction::frame(
                 if t < 1.6 { 1280 } else { 1024 },
                 128,
@@ -307,6 +341,7 @@ mod tests {
                 sheet,
                 row: 3,
                 kneeling,
+                vehicle: false,
             },
             0.,
         )
@@ -355,6 +390,26 @@ mod tests {
             body.draw(&mut sprite, &mut pivot, &mut transform, &layouts),
             0.
         );
+    }
+
+    #[test]
+    fn a_vehicle_burns_after_the_flash_and_keeps_its_broken_pose_until_fade() {
+        let mut wreck = fall(15, false);
+        if let Pose::Fall { vehicle, .. } = &mut wreck.pose {
+            *vehicle = true;
+        }
+        assert!(wreck.pose.wreck());
+        let mut sprite = Sprite::default();
+        let mut pivot = Anchor::CENTER;
+        let mut transform = Transform::default();
+        for (t, frame) in [(0.08, 2), (0.31, 8), (0.55, 14), (4.5, 14)] {
+            wreck.elapsed = t;
+            let alpha = wreck.draw(&mut sprite, &mut pivot, &mut transform, &Assets::default());
+            assert_eq!(sprite.texture_atlas.as_ref().unwrap().index, 45 + frame);
+            assert_eq!(transform.rotation, Quat::IDENTITY);
+            assert_eq!(sprite.color.to_srgba().red < 0.99, t > 0.12);
+            assert!((alpha - ((5. - t) / 0.85).min(1.)).abs() < 0.001);
+        }
     }
 
     #[test]

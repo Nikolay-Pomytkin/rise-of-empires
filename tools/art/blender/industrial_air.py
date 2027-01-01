@@ -403,7 +403,7 @@ def airfield():
     _hangar(p, m)
     _tower(p, m)
     _stores(p, m)
-    windsock(m, 2.32, -1.02, h=1.32)
+    windsock(m, -2.32, -0.06, h=1.9)
 
     # The edge of the lot: a railed wall by the tower, lamps, a bed of flowers,
     # and weeds along the kerb.

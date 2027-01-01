@@ -70,10 +70,11 @@ blender -b -t 2 --factory-startup --python-exit-code 1 -P tools/art/blender/test
 
 ### Casualties
 
-After changing a person or mounted rig, bake the one-shot clips in a fresh output folder. The Blender step skips already completed headings by rig, so remove the changed rig's raw subfolder before reusing a folder. Keep every rig in this folder when packing the complete index.
+After changing a person, horse or land vehicle, bake the one-shot clips in a fresh output folder. The Blender step skips already completed headings by rig, so remove the changed rig's raw subfolder before reusing a folder. Keep every rig in this folder when packing the complete index.
 
 ```sh
 blender -b -t 2 --factory-startup --python-exit-code 1 -P tools/art/blender/test_falls.py
+blender -b -t 2 --factory-startup --python-exit-code 1 -P tools/art/blender/test_wrecks.py
 blender -b --factory-startup --python-exit-code 1 -P tools/art/blender/falls.py -- target/falls
 python3 tools/art/blender/falls.py target/falls
 python3 tools/art/roster_review.py target/roster.html --check
@@ -81,7 +82,9 @@ python3 tools/art/roster_review.py target/roster.html --check
 
 The generated `client/assets/data/falls.json` uses the same sheet keys as `art.roe`. Each entry adds two textures when its living look loads. The [review gallery](../../docs/reviews/graphics-200/) includes windowless capture commands.
 
-Each fall plays 15 poses at 26 fps. The Rifleman, Machine Gunner and Legion Gunner have seven more cells per heading for a death while aiming. They play those first and then join the standing fall at pose 7. In the roster viewer, choose **Fall** for the standing entry or **Fall from aim** for the kneeling one. Both reach pose 14 after 7/13 of a second.
+Each fall plays 15 poses at 26 fps. Kneeling workers and gunners have seven extra poses per heading. They play these first and join the standing fall at pose 7. Both paths reach the ground at pose 14 after 7/13 of a second. In the roster viewer, choose **Fall**, **Fall from work** or **Fall from aim**. When leaving a job alive, the saw and drill workers play their kneeling clip backwards before walking.
+
+The siege engines, tanks and armoured car use the same fall sheets. In `wrecks.py` the near wheel breaks loose on a wheeled carriage and a turret slips off its ring on a tracked vehicle. The client fades the markings and adds smoke for the rest of the five seconds the wreck can stay in view. If the sheet is still loading, the last visible sprite tilts and smokes instead.
 
 ## Ranged combat
 
@@ -103,6 +106,8 @@ cargo test --locked -p client render::activity
 ```
 
 For a retake, append individual look names such as `market_asian_modern` to the Blender command. Pass the same names after `--only` to the packer to preserve the other entries in `client/assets/activity/clips.json`. The client reads the manifest at compile time. It advances clips on the match clock, requests sheets on first sight and uses the original art when scenery is off.
+
+Both windsocks and the shared smoke plume loop in 80 ticks. The Modern airfield's aerial turns in 96. Each tick shows a different pose. Keep the windsocks clear of the parked aircraft and against a solid background so the inset covers the resting pose. To retake just these clips, render `airfield airfield_modern airfield_modern_aerial` and pass `--only airfield airfield_modern airfield_modern_aerial smelters` to the packer. The packer draws the smoke and hearth itself.
 
 Pigs, market workers and stable horses advance one pose per match tick. Their loops last 48, 112 and 144 ticks respectively. `fields.pig` records each animal's joints and vertex ranges in the pen mesh. `activity.pigs` moves only those ranges and adds the small facial details. The packer includes the original pose in the mask and reserves separate palette entries for opaque pixels and the soft perimeter, so the old pigs stay covered. Rebuild all eight looks without touching the static farms with these commands.
 
