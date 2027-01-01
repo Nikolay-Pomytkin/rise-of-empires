@@ -427,13 +427,22 @@ pub(super) fn collapse(
             replay_jump: session.watching.as_ref().map(|p| p.jumps),
         };
         if let Some(wall) = wall {
-            let (motion, mesh) = Breach::new(wall.along, fall.kind == BuildingType::Gate, fall.id.0);
+            let (motion, mesh) =
+                Breach::new(wall.along, fall.kind == BuildingType::Gate, fall.id.0);
             let material = materials.add(ColorMaterial {
                 texture: Some(wall.masonry.clone()),
                 alpha_mode: AlphaMode2d::Blend,
                 ..default()
             });
-            let rubble = commands.spawn((remains, motion, Mesh2d(meshes.add(mesh)), MeshMaterial2d(material), base)).id();
+            let rubble = commands
+                .spawn((
+                    remains,
+                    motion,
+                    Mesh2d(meshes.add(mesh)),
+                    MeshMaterial2d(material),
+                    base,
+                ))
+                .id();
             for side in [-0.54, 0.54] {
                 let edge = wall.along * side;
                 let at = grid_to_screen(edge.x, edge.y);
@@ -586,7 +595,13 @@ pub(super) fn settle(
     session: NonSend<SimSession>,
     selection: Res<SelectionState>,
     fog: Option<Res<FogOfWar>>,
-    mut ruins: Query<(Entity, &mut Remains, Option<&mut Sprite>, Option<(&Breach, &Mesh2d)>, Option<&Children>)>,
+    mut ruins: Query<(
+        Entity,
+        &mut Remains,
+        Option<&mut Sprite>,
+        Option<(&Breach, &Mesh2d)>,
+        Option<&Children>,
+    )>,
     additions: Query<(&SimVisual, &Structure, &Transform), (Added<Structure>, Without<Cloud>)>,
     mut clouds: Query<(&Cloud, &mut Sprite, &mut Transform), Without<Remains>>,
     pieces: Query<(&Fracture, &Mesh2d)>,
@@ -761,20 +776,49 @@ mod tests {
         w.run_system_once(setup_curved_wall_art).unwrap();
         w.non_send_mut::<SimSession>().info = Some(crate::session::MatchInfo::new(
             20,
-            &shared::SkirmishSetup { map: shared::MapKind::Open, ..default() },
+            &shared::SkirmishSetup {
+                map: shared::MapKind::Open,
+                ..default()
+            },
             default(),
         ));
         let mut systems = Schedule::default();
-        systems.add_systems((
-            sync_curved_wall_network, sync_presentation, sync_curved_walls, loose_arrows, collapse, settle,
-        ).chain());
+        systems.add_systems(
+            (
+                sync_curved_wall_network,
+                sync_presentation,
+                sync_curved_walls,
+                loose_arrows,
+                collapse,
+                settle,
+            )
+                .chain(),
+        );
         let mut before = WorldSnapshot::new(10);
-        before.players.push(scene_player(PlayerId(1), "classical_age"));
-        let mut engine = scene_piece(EntityId(1), PlayerId(1), EntityType::Unit(UnitType::Catapult), 0., -6.);
-        engine.combat = Some(CombatState { target: EntityId(3), strikes: 0, in_range: true });
+        before
+            .players
+            .push(scene_player(PlayerId(1), "classical_age"));
+        let mut engine = scene_piece(
+            EntityId(1),
+            PlayerId(1),
+            EntityType::Unit(UnitType::Catapult),
+            0.,
+            -6.,
+        );
+        engine.combat = Some(CombatState {
+            target: EntityId(3),
+            strikes: 0,
+            in_range: true,
+        });
         before.entities.push(engine);
         for (id, x, z) in [(2, -1., 1.), (3, 0., 0.), (4, 1., 0.)] {
-            before.entities.push(scene_piece(EntityId(id), PlayerId(2), EntityType::Building(BuildingType::Wall), x, z));
+            before.entities.push(scene_piece(
+                EntityId(id),
+                PlayerId(2),
+                EntityType::Building(BuildingType::Wall),
+                x,
+                z,
+            ));
         }
         w.non_send_mut::<SimSession>().show(before.clone(), true);
         systems.run(w);
@@ -826,8 +870,17 @@ mod tests {
         let mut gate = link(Entity::PLACEHOLDER, Entity::PLACEHOLDER);
         gate.kind = EntityType::Building(BuildingType::Gate);
         let remove = |w: &mut World, mut gate: VisualLink, fade| {
-            gate.root = w.spawn((Sprite::default(), Anchor::CENTER, Structure::new(1),
-                WallSection { along: Vec2::Y, masonry: default() })).id();
+            gate.root = w
+                .spawn((
+                    Sprite::default(),
+                    Anchor::CENTER,
+                    Structure::new(1),
+                    WallSection {
+                        along: Vec2::Y,
+                        masonry: default(),
+                    },
+                ))
+                .id();
             gate.ring = w.spawn_empty().id();
             despawn_link(&mut w.commands(), EntityId(1), gate, fade, None);
             w.flush();
@@ -843,9 +896,17 @@ mod tests {
         assert_eq!(remove(w, gate, true), 0);
         gate.building_view.as_mut().unwrap().revealed = true;
         assert_eq!(remove(w, gate, true), 1);
-        w.spawn((Structure::new(1), Transform::default(), SimVisual {
-            sim_id: EntityId(2), kind: gate.kind, revealed: true, pick: default(), occludes: true,
-        }));
+        w.spawn((
+            Structure::new(1),
+            Transform::default(),
+            SimVisual {
+                sim_id: EntityId(2),
+                kind: gate.kind,
+                revealed: true,
+                pick: default(),
+                occludes: true,
+            },
+        ));
         w.run_system_once(settle).unwrap();
         assert_eq!(w.query::<&Breach>().iter(w).count(), 0);
         assert_eq!(w.query::<&Cloud>().iter(w).count(), 0);

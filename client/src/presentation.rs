@@ -816,7 +816,11 @@ pub fn sync_presentation(
         let hide_post = entity.entity_type == EntityType::Building(BuildingType::Wall)
             && hud
                 .curved_network
-                .hide_wall_post(crate::render::walls::tile_of(entity));
+                .hide_wall_post(crate::render::walls::tile_of(entity), |far| {
+                    fog.as_deref().is_none_or(|fog| {
+                        fog.shows(selection.active_player, entity.owner, far.x, far.y)
+                    })
+                });
         let mut screen = grid_to_screen(shown.x, shown.y);
         let construction = revealed
             .then(|| construction_progress(&session, entity))

@@ -713,13 +713,25 @@ impl CurvedWallNetwork {
         }
     }
 
-    /// True when `tile` is a smooth 2-link curve wall piece whose `wall_post`
-    /// sprite should be hidden so only the continuous curved ribbon draws
-    /// (free ends, junctions, and 2-tile-thick block corners keep their post).
-    pub fn hide_wall_post(&self, tile: (i32, i32)) -> bool {
-        self.geoms.get(&tile).is_some_and(|g| {
-            !g.is_gate && g.parts.len() == 1 && matches!(g.parts[0], CurvePart::Quadratic { .. })
-        })
+    /// A smooth stretch draws just its ribbon. Looking straight down a
+    /// diagonal, the two posts across a one-tile breach would touch. Leave
+    /// the near ribbon uncapped only when the far side is also in view.
+    pub fn hide_wall_post(&self, tile: Tile, visible: impl Fn(Vec2) -> bool) -> bool {
+        let Some(g) = self.geoms.get(&tile) else {
+            return false;
+        };
+        if g.is_gate {
+            return false;
+        }
+        if matches!(g.parts.as_slice(), [CurvePart::Quadratic { .. }]) {
+            return true;
+        }
+        let (x, z) = tile;
+        g.links.as_slice() == [(x - 1, z - 1)]
+            && self
+                .geoms
+                .get(&(x + 2, z + 2))
+                .is_some_and(|far| far.owner == g.owner && visible(far.tower_pos))
     }
 
     /// Drawn grid position on the smoothed curve for any wall or gate piece at
@@ -1687,11 +1699,18 @@ pub fn sync_curved_walls(
         let Some(parent) = visuals.root(meta.sim_id) else {
             continue;
         };
-        if existing.as_ref().is_none_or(|old| old.look.era != meta.look.era) {
+        if existing
+            .as_ref()
+            .is_none_or(|old| old.look.era != meta.look.era)
+        {
             let along = gate_box(&tile).map_or(geom.tower_dir, |gate| gate.u_hat);
             commands.entity(parent).insert(WallSection {
                 along: along.normalize_or(Vec2::X),
-                masonry: materials.get(&era_art.side).expect("wall strip material").texture.clone(),
+                masonry: materials
+                    .get(&era_art.side)
+                    .expect("wall strip material")
+                    .texture
+                    .clone(),
             });
         }
         let mut material = |strip| {
@@ -1796,6 +1815,22 @@ mod tests {
         era: 1,
         finish: Finish::Built(20),
     };
+
+    #[test]
+    fn end_on_posts_leave_daylight_only_across_a_visible_gap() {
+        let mut line = wall_in(&[(-1, -1), (0, 0), (2, 2), (3, 3)]);
+        let mut network = CurvedWallNetwork {
+            geoms: build_wall_curves(&line),
+            ..default()
+        };
+        assert!(network.hide_wall_post((0, 0), |p| p == Vec2::splat(2.)));
+        assert!(!network.hide_wall_post((0, 0), |_| false));
+        assert!(!network.hide_wall_post((2, 2), |_| true));
+        assert!(!network.hide_wall_post((3, 3), |_| true));
+        line[1].is_gate = true;
+        network.geoms = build_wall_curves(&line);
+        assert!(!network.hide_wall_post((0, 0), |_| true));
+    }
 
     #[test]
     fn wall_progress_damage_and_era_only_change_materials() {
