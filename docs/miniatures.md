@@ -32,7 +32,20 @@ Watch how the tank turret and the siege cannon's wheels come to rest. This compa
 
 ![Tank and siege cannon wrecks before and after the change](vehicle-wrecks.webp)
 
+## Contact and recovery
+
+Citizens use a mallet in combat. In all eight looks the ninth frame after guard lands on the recorded strike. A worker can hold guard between blows without repeating the swing. The axe and chainsaw stay at the lumber camp.
+
+The second example shows a five-tile shot at quarter speed. The arrow takes about 278 milliseconds to arrive. A soldier used to finish the entire 240-millisecond flinch while the arrow was still in flight. A visible hit now waits for its own projectile. Both examples use the sprite sheets on a scripted timeline.
+
+![Citizen defence and a five-tile arrow before and after the timing changes](guard-and-impact.webp)
+
 ## Check in a match
+
+- Send a citizen into melee in the Middle Ages and again in the Modern Age. Watch for one swing per blow. Interrupt it with a move order.
+- Shoot at infantry and a knight across open ground. On a surviving hit, the soldier should brace and the saddle should dip as the shot arrives. A chariot or a tank should stay level. Health still changes on the simulation tick.
+- Watch a woodcutter through the short clearing cut. The tree under the axe should give a little at the crown. Look for two leaves starting on different branches.
+- Pause a replay with a shot in flight, change speed and resume. Jump back during a fall. The old projectile, impact and falling unit should clear together.
 
 - Watch resting infantry turn their heads and breathe. Compare a mounted unit waiting on land with a ship sitting at anchor. Their idle loops have 12 and 18 poses respectively.
 - Order infantry, a knight and a tank to reverse course. All three should turn through intermediate headings. The tank should finish last. Repeat across the boundary between the first and last headings.
