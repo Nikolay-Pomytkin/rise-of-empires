@@ -29,11 +29,11 @@ const ENTRY: usize = 7;
 
 /// A missing clip can borrow another sheet. Read the image on screen,
 /// including how far a worker got through lowering or raising a tool.
-fn kneeling(look: &crate::render::CitizenArt, sprite: &Sprite) -> bool {
+fn kneeling(kind: shared::UnitType, look: &crate::render::CitizenArt, sprite: &Sprite) -> bool {
     use CitizenAnim::{Attack, DrillKneel, Kneel, Mine, Saw};
     let showing = |clip| look.has(clip) && sprite.image == look.anim(clip).layers.base;
     // A gunner fires from one knee. A citizen fights standing up.
-    if (!look.has(Saw) && showing(Attack))
+    if (kind != shared::UnitType::Citizen && showing(Attack))
         || showing(Saw)
         || (look.has(DrillKneel) && showing(Mine))
     {
@@ -86,7 +86,7 @@ impl Casualty {
                 Pose::Fall {
                     sheet: sheet.clone(),
                     row: locomotion::direction_of(actor.displayed_heading(), sheet.directions),
-                    kneeling: sheet.frames == FALL + ENTRY && kneeling(look, sprite),
+                    kneeling: sheet.frames == FALL + ENTRY && kneeling(actor.kind, look, sprite),
                     vehicle: actor.vehicle(),
                 }
             } else if actor.vehicle() {

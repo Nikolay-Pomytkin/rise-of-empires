@@ -69,6 +69,7 @@ impl Boat {
             Site::default(),
             0.,
             None,
+            false,
         )
         .root;
         world.flush();

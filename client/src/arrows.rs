@@ -432,9 +432,8 @@ pub fn loose_arrows(
     guns: Query<&Activity>,
     server: Res<AssetServer>,
     mut art: Local<Option<Handle<Image>>>,
-    // Blows each ranged unit had struck when last seen fighting (zero for
-    // one not yet seen to fight), kept between fights.
-    mut seen: Local<HashMap<EntityId, u32>>,
+    // Kept between fights, even when idle snapshots omit the counter.
+    mut seen: Local<HashMap<EntityId, crate::presentation::StrikeCount>>,
     mut sounds: MessageWriter<WorldSound>,
 ) {
     if *state.get() != GameState::InGame {
@@ -445,9 +444,11 @@ pub fn loose_arrows(
     };
     // A different strike count after a seek is the new baseline. Comparing
     // it to the old one would sound a volley even if we discard its shots.
-    if !snapshots_advanced(&session) {
+    let replaced = !snapshots_advanced(&session);
+    if replaced {
         seen.clear();
     }
+    let after_seek = replaced && session.watching() && current.tick > 0;
     let art = art.get_or_insert_with(|| effects::atlas(&server));
     let me = selection.active_player;
     let mut now = HashMap::with_capacity(seen.len());
@@ -502,23 +503,24 @@ pub fn loose_arrows(
             },
             _ => continue,
         };
-        let before = seen.get(&shooter.id).copied();
         let engine = visuals.siege.get(&shooter.id);
         let cast = engine.and_then(|e| e.fired.as_ref());
-        let (target, strike) = if let Some(shot) = volley {
-            (&shot.target, shot.tick as u32)
+        let (target, strike, shots) = if let Some(shot) = volley {
+            (&shot.target, shot.tick as u32, 1)
         } else {
+            let mut counter = seen.get(&shooter.id).copied().unwrap_or_else(|| {
+                crate::presentation::StrikeCount::new(shooter.combat, after_seek)
+            });
+            let shots = counter.observe(shooter, session.previous.as_ref(), current);
+            now.insert(shooter.id, counter);
             let Some(combat) = cast.map(|(c, _)| *c).or(shooter.combat) else {
-                now.insert(shooter.id, before.unwrap_or(0));
                 continue;
             };
-            now.insert(shooter.id, combat.strikes);
-            // A shooter first seen mid-fight shows its next blow.
             if engine.is_some() {
                 if cast.is_none() {
                     continue;
                 }
-            } else if before.is_none_or(|before| before == combat.strikes) {
+            } else if shots == 0 {
                 continue;
             }
             let Some(target) = cast
@@ -530,7 +532,7 @@ pub fn loose_arrows(
             else {
                 continue;
             };
-            (target, combat.strikes)
+            (target, combat.strikes, shots)
         };
         let signature = match shooter.entity_type {
             EntityType::Unit(unit) => info.signature_art(shooter.owner, unit, tier),
@@ -650,9 +652,7 @@ pub fn loose_arrows(
         let count = if missile == Missile::Bomb {
             crate::aircraft::FORMATION.len() as u32
         } else if walls.is_some() {
-            strike
-                .wrapping_sub(before.unwrap_or(0))
-                .clamp(1, MOST_IN_A_VOLLEY)
+            shots.clamp(1, MOST_IN_A_VOLLEY)
         } else {
             1
         };
@@ -962,6 +962,23 @@ pub fn fly_arrows(
         } else {
             path.age += dt;
         }
+        // A rider can travel a full body length during the flight. Keep
+        // the original arrival time and follow only a visible, waiting
+        // survivor. Bombs keep their spread over the ground.
+        if path.missile != Missile::Bomb {
+            if let Some((actor, body)) = shot.brace.and_then(|root| actors.get(root).ok()) {
+                if let Some(grid) = actor.awaiting(entity) {
+                    let site = Endpoint {
+                        grid,
+                        ..shot.target
+                    };
+                    if shown(site) {
+                        shot.target = site;
+                        path.to = body.translation.truncate() + Vec2::Y * STRIKE_HEIGHT;
+                    }
+                }
+            }
+        }
         let t = path.age / path.flight;
         if t >= 1.0 {
             commands.entity(entity).despawn();
@@ -1068,12 +1085,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn replay_keeps_the_flash_flight_and_impact_together_and_seeks_silently() {
-        use crate::input::sorties::tests::{airfield, squadron};
-        use shared::{AirPhase, CombatState, WorldSnapshot};
-        use std::time::Duration;
-
+    fn replay_battle() -> App {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()))
             .init_asset::<Image>()
@@ -1083,6 +1095,68 @@ mod tests {
             .add_message::<WorldSound>()
             .insert_resource(State::new(GameState::InGame))
             .insert_non_send(crate::replay::tests::short_replay());
+        app
+    }
+
+    #[test]
+    fn an_idle_archer_after_a_seek_waits_for_a_real_shot() {
+        use crate::dev_capture::scene_piece;
+        use shared::{CombatState, WorldSnapshot};
+
+        let mut app = replay_battle();
+        let mut systems = Schedule::default();
+        systems.add_systems((loose_arrows, fly_arrows).chain());
+        let w = app.world_mut();
+        let mut frame = |tick, seek, fight: Option<(u32, bool)>, hp| {
+            let mut now = WorldSnapshot::new(tick);
+            let unit = |id, kind, x| {
+                scene_piece(
+                    EntityId(id),
+                    PlayerId(id as u8),
+                    EntityType::Unit(kind),
+                    x,
+                    0.,
+                )
+            };
+            let mut archer = unit(1, UnitType::Archer, 0.);
+            let mut foe = unit(2, UnitType::Infantry, 3.);
+            foe.health = Some((hp, 100));
+            archer.combat = fight.map(|(strikes, in_range)| CombatState {
+                target: foe.id,
+                strikes,
+                in_range,
+            });
+            now.entities = vec![archer, foe];
+            w.non_send_mut::<SimSession>().show(now, seek);
+            systems.run(w);
+            let heard = w.resource_mut::<Messages<WorldSound>>().drain().count();
+            (heard, w.query::<&Arrow>().iter(w).count())
+        };
+        // The target is hurt by someone else while the archer is still
+        // approaching. Its old count appears, then it steps into range.
+        assert_eq!(frame(10, true, None, 100), (0, 0));
+        assert_eq!(frame(11, false, None, 100), (0, 0));
+        assert_eq!(frame(12, false, Some((7, false)), 90), (0, 0));
+        assert_eq!(frame(13, false, Some((7, true)), 90), (0, 0));
+        assert_eq!(frame(14, false, Some((8, true)), 80), (1, 1));
+        // Reacquiring in range can still be during cooldown.
+        assert_eq!(frame(5, true, None, 100), (0, 0));
+        assert_eq!(frame(6, false, Some((5, true)), 100), (0, 0));
+        // A hit on the first tick after the seek still gets a missile.
+        assert_eq!(frame(5, true, None, 100), (0, 0));
+        assert_eq!(frame(6, false, Some((6, true)), 90), (1, 1));
+        // At the start the count is known, even if healing masks the hit.
+        assert_eq!(frame(0, true, None, 100), (0, 0));
+        assert_eq!(frame(1, false, Some((1, true)), 100), (1, 1));
+    }
+
+    #[test]
+    fn replay_keeps_the_flash_flight_and_impact_together_and_seeks_silently() {
+        use crate::input::sorties::tests::{airfield, squadron};
+        use shared::{AirPhase, CombatState, WorldSnapshot};
+        use std::time::Duration;
+
+        let mut app = replay_battle();
         let mut systems = Schedule::default();
         systems.add_systems((loose_arrows, fly_arrows).chain());
         let mut frame = |world: &mut World, ms| {
