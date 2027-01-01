@@ -185,6 +185,7 @@ pub(super) fn animate(
         return;
     };
     let tick = world.tick * u64::from(DEFAULT_TICK_RATE) / u64::from(session.tick_rate.max(1));
+    let dt = crate::presentation::effect_step(state.get(), &session, time.delta_secs());
     for (root, visual, base, visibility, view, mut activity) in &mut roots {
         if !settings.scenery && !activity.aims() {
             activity.drill = Drill::default();
@@ -243,9 +244,9 @@ pub(super) fn animate(
             base.color.with_alpha(base.color.alpha() * pose.alpha)
         });
         let clips = activity.clips;
-        if activity.aims() && *state.get() == GameState::InGame {
+        if activity.aims() && dt > 0. {
             if let Some(way) = aim(world, visual.sim_id) {
-                activity.heading = turned(activity.heading, way, TURNS * time.delta_secs());
+                activity.heading = turned(activity.heading, way, TURNS * dt);
             }
         }
         let owner = || {

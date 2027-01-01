@@ -400,6 +400,7 @@
         footprint: 73.6,
         directions: 8,
         animations: {
+            "attack": (frames: 18, fps: 27.0, frame: (170, 122), anchor: (66.26, 20.60), density: Some(1.635783), columns: Some(12)),
             "chop": (frames: 40, fps: 12.5, frame: (128, 100), anchor: (50.97, 20.08), density: Some(1.167173), columns: Some(16)),
             "hammer": (frames: 18, fps: 22.5, frame: (170, 164), anchor: (59.23, 31.57), density: Some(2.316742), columns: Some(12)),
             "idle": (frames: 12, fps: 12.0, frame: (147, 167), anchor: (32.00, 14.00), density: Some(3.0)),
@@ -421,6 +422,7 @@
             footprint: 73.6,
             directions: 8,
             animations: {
+                "attack": (frames: 18, fps: 27.0, frame: (170, 122), anchor: (66.26, 20.60), density: Some(1.635783), columns: Some(12)),
                 "chop": (frames: 40, fps: 12.5, frame: (128, 100), anchor: (50.97, 20.08), density: Some(1.167173), columns: Some(16)),
                 "hammer": (frames: 18, fps: 22.5, frame: (170, 164), anchor: (59.23, 31.57), density: Some(2.316742), columns: Some(12)),
                 "idle": (frames: 12, fps: 12.0, frame: (136, 159), anchor: (30.00, 14.00), density: Some(3.0)),
@@ -440,6 +442,7 @@
             footprint: 73.6,
             directions: 8,
             animations: {
+                "attack": (frames: 18, fps: 27.0, frame: (170, 122), anchor: (66.26, 20.60), density: Some(1.635783), columns: Some(12)),
                 "chop": (frames: 40, fps: 12.5, frame: (128, 100), anchor: (50.97, 20.08), density: Some(1.167173), columns: Some(16)),
                 "hammer": (frames: 18, fps: 22.5, frame: (170, 164), anchor: (59.23, 31.57), density: Some(2.316742), columns: Some(12)),
                 "idle": (frames: 12, fps: 12.0, frame: (146, 160), anchor: (31.00, 14.00), density: Some(3.0)),
@@ -458,6 +461,7 @@
             footprint: 92.3,
             directions: 8,
             animations: {
+                "attack": (frames: 18, fps: 27.0, frame: (170, 123), anchor: (66.26, 21.23), density: Some(1.635783), columns: Some(12)),
                 "chop": (frames: 18, fps: 27.0, frame: (170, 121), anchor: (75.56, 32.60), density: Some(1.896296), columns: Some(12)),
                 "drill_kneel": (frames: 8, fps: 24.0, frame: (188, 183), anchor: (69.00, 37.00)),
                 "hammer": (frames: 18, fps: 22.5, frame: (170, 162), anchor: (59.20, 31.18), density: Some(2.285714), columns: Some(12)),
@@ -478,6 +482,7 @@
             footprint: 92.3,
             directions: 8,
             animations: {
+                "attack": (frames: 18, fps: 27.0, frame: (170, 123), anchor: (66.26, 21.23), density: Some(1.635783), columns: Some(12)),
                 "chop": (frames: 18, fps: 27.0, frame: (170, 134), anchor: (74.55, 28.47), density: Some(2.098361), columns: Some(12)),
                 "hammer": (frames: 18, fps: 22.5, frame: (170, 157), anchor: (61.96, 32.51), density: Some(2.392523), columns: Some(12)),
                 "idle": (frames: 12, fps: 12.0, frame: (152, 165), anchor: (38.00, 15.00)),
@@ -498,6 +503,7 @@
             footprint: 73.2,
             directions: 8,
             animations: {
+                "attack": (frames: 18, fps: 27.0, frame: (170, 123), anchor: (66.26, 21.23), density: Some(1.635783), columns: Some(12)),
                 "chop": (frames: 40, fps: 12.5, frame: (128, 100), anchor: (50.97, 20.08), density: Some(1.167173), columns: Some(16)),
                 "hammer": (frames: 18, fps: 22.5, frame: (170, 162), anchor: (59.20, 31.18), density: Some(2.285714), columns: Some(12)),
                 "idle": (frames: 12, fps: 12.0, frame: (144, 158), anchor: (38.00, 15.00), density: Some(3.0)),
@@ -517,6 +523,7 @@
             footprint: 73.2,
             directions: 8,
             animations: {
+                "attack": (frames: 18, fps: 27.0, frame: (170, 123), anchor: (66.26, 21.23), density: Some(1.635783), columns: Some(12)),
                 "chop": (frames: 40, fps: 12.5, frame: (128, 100), anchor: (50.97, 20.08), density: Some(1.167173), columns: Some(16)),
                 "hammer": (frames: 18, fps: 22.5, frame: (170, 162), anchor: (59.20, 31.18), density: Some(2.285714), columns: Some(12)),
                 "idle": (frames: 12, fps: 12.0, frame: (144, 163), anchor: (38.00, 15.00), density: Some(3.0)),
@@ -536,6 +543,7 @@
             footprint: 73.2,
             directions: 8,
             animations: {
+                "attack": (frames: 18, fps: 27.0, frame: (170, 123), anchor: (66.26, 21.23), density: Some(1.635783), columns: Some(12)),
                 "chop": (frames: 40, fps: 12.5, frame: (128, 100), anchor: (50.97, 20.08), density: Some(1.167173), columns: Some(16)),
                 "hammer": (frames: 18, fps: 22.5, frame: (170, 162), anchor: (59.20, 31.18), density: Some(2.285714), columns: Some(12)),
                 "idle": (frames: 12, fps: 12.0, frame: (157, 164), anchor: (38.00, 15.00), density: Some(3.0)),

@@ -389,6 +389,76 @@ mod tests {
     }
 
     #[test]
+    fn a_rider_braces_without_restarting_the_stride_or_tipping_a_vehicle() {
+        use shared::SignatureArt::{Churchill, Gendarme, T34};
+        use UnitLook::{Era, Signature};
+        use UnitType::{Cavalry, MountedArcher};
+        for (kind, look, rider) in [
+            (Cavalry, Era(1), true),
+            (Cavalry, Signature(Gendarme), true),
+            (MountedArcher, Era(2), true),
+            (MountedArcher, Era(3), true),
+            (MountedArcher, Era(1), false),
+            (MountedArcher, Era(4), false),
+            (Cavalry, Era(4), false),
+            (Cavalry, Signature(Churchill), false),
+            (Cavalry, Signature(T34), false),
+        ] {
+            let mut run = Run::with_look(kind, look);
+            run.visual.anim = Walk;
+            run.visual.gait = 0.37;
+            let mut sample = |hp, dt| {
+                let actor = &mut run.now.entities[0];
+                actor.health = Some((hp, 100));
+                let transform = run.world.get_mut::<Transform>(run.sprite).unwrap();
+                run.visual.react(transform, actor, &run.art, true, true, dt);
+                assert_eq!(run.visual.anim, Walk);
+                assert_eq!(run.visual.gait, 0.37);
+                let at = *run.world.get::<Transform>(run.sprite).unwrap();
+                assert_eq!(at.translation, Vec3::ZERO);
+                at
+            };
+            sample(100, 0.);
+            sample(95, 0.05);
+            let hit = sample(95, 0.065);
+            assert_eq!(hit.scale.y < 0.97, rider, "{look:?}");
+            assert_eq!(hit.rotation != Quat::IDENTITY, rider);
+            assert_eq!(sample(95, 0.), hit);
+            assert_eq!(sample(95, 0.195).scale.y > 1., rider);
+            assert_eq!(sample(95, 0.14), Transform::IDENTITY);
+        }
+    }
+
+    #[test]
+    fn a_volley_holds_one_reaction_and_concealment_cancels_it() {
+        let mut run = Run::new(UnitType::Infantry, 1);
+        let a = run.world.spawn_empty().id();
+        let b = run.world.spawn_empty().id();
+        let sample = |run: &mut Run, hp, visible, dt| {
+            let actor = &mut run.now.entities[0];
+            actor.health = Some((hp, 100));
+            let transform = run.world.get_mut::<Transform>(run.sprite).unwrap();
+            run.visual
+                .react(transform, actor, &run.art, visible, true, dt);
+            run.world.get::<Transform>(run.sprite).unwrap().scale.y
+        };
+        sample(&mut run, 100, true, 0.05);
+        assert!(!run.visual.wait_for_impact(a));
+        sample(&mut run, 90, true, 0.05);
+        assert!(run.visual.wait_for_impact(a));
+        assert!(!run.visual.wait_for_impact(b));
+        run.visual.impact(b, true);
+        assert_eq!(sample(&mut run, 85, true, 0.065), 1.);
+        sample(&mut run, 85, false, 0.05);
+        run.visual.impact(a, true);
+        assert_eq!(sample(&mut run, 85, true, 0.065), 1.);
+        sample(&mut run, 80, true, 0.05);
+        assert!(run.visual.wait_for_impact(b));
+        run.visual.impact(b, false);
+        assert_eq!(sample(&mut run, 80, true, 0.065), 1.);
+    }
+
+    #[test]
     fn a_marching_about_face_passes_through_intermediate_headings() {
         for (kind, era, seconds) in [
             (UnitType::Infantry, 2, 0.16),

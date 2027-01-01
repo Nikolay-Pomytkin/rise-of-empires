@@ -154,6 +154,7 @@ class _Armed(Citizen):
     to put it there. Rowing uses the citizen's two-handed oar stroke.
     `mounted` sits the soldier astride a saddle instead (see `Mounted`)."""
 
+    BUILDS = False  # Soldiers have their own weapons and attack poses.
     UPPER = 0.25  # shoulder to elbow
     LOWER = 0.255  # elbow to the middle of the hand
 

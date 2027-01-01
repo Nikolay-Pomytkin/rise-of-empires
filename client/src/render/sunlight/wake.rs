@@ -1,5 +1,6 @@
 //! The waterline follows the actual sprite row, even when a boat is at
 //! rest or casting a net. Displayed travel drives a separate trailing wave.
+use bevy::ecs::system::NonSend;
 use bevy::mesh::MeshTag;
 use bevy::prelude::*;
 
@@ -7,6 +8,7 @@ use super::{CitizenVisual, SimVisual, Sunlight};
 use crate::game_state::GameState;
 use crate::iso::screen_to_grid;
 use crate::presentation::locomotion::{classify_travel, Travel};
+use crate::session::SimSession;
 
 #[derive(Component, Default)]
 pub(super) struct Wake {
@@ -71,14 +73,11 @@ pub(super) fn update(
     sun: Res<Sunlight>,
     time: Res<Time>,
     state: Res<State<GameState>>,
+    session: NonSend<SimSession>,
     units: Query<(&SimVisual, &CitizenVisual, &Transform, &ViewVisibility)>,
     mut marks: Query<(&ChildOf, &mut Wake, &mut MeshTag)>,
 ) {
-    let dt = if *state.get() == GameState::Paused {
-        0.
-    } else {
-        time.delta_secs()
-    };
+    let dt = crate::presentation::effect_step(state.get(), &session, time.delta_secs());
     for (parent, mut wake, mut tag) in &mut marks {
         let Ok((visual, sprite, body, view)) = units.get(parent.parent()) else {
             continue;

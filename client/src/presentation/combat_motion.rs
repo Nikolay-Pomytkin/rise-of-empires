@@ -96,6 +96,10 @@ pub(super) struct Reaction {
     health: Option<(u32, u32)>,
     age: f32,
     lean: f32,
+    // A visible loss of health can be claimed by one projectile on
+    // that frame. A later volley must not postpone it a second time.
+    incoming: Option<Entity>,
+    fresh: bool,
 }
 
 impl Reaction {
@@ -104,26 +108,41 @@ impl Reaction {
             health,
             age: RESET,
             lean: 0.,
+            incoming: None,
+            fresh: false,
         }
     }
 
     fn sample(&mut self, health: Option<(u32, u32)>, heading: f32, dt: f32) -> f32 {
+        self.fresh = false;
         let before = std::mem::replace(&mut self.health, health);
         let (Some((was, max)), Some((now, cap))) = (before, health) else {
             self.age = RESET;
+            self.incoming = None;
             return 0.;
         };
         if max != cap || now == 0 {
             self.age = RESET;
+            self.incoming = None;
             return 0.;
         }
-        self.age = (self.age + dt).min(RESET);
+        if self.incoming.is_some() {
+            return 0.;
+        }
+        // At high replay speeds a single frame can span the whole flinch.
+        // Give the impact one frame at full weight before recovering.
+        self.age = if self.age == 0. && dt >= SETTLED {
+            BRACE
+        } else {
+            (self.age + dt).min(RESET)
+        };
         if now < was && self.age >= RESET {
             // Brace back from the displayed facing, never from the position
             // of an unseen attacker. Keep that direction through a turn.
             let (sin, cos) = heading.sin_cos();
             self.lean = (cos - sin).clamp(-1., 1.);
             self.age = 0.;
+            self.fresh = true;
         }
         if self.age < BRACE {
             ease(self.age / BRACE)
@@ -134,6 +153,36 @@ impl Reaction {
 }
 
 impl CitizenVisual {
+    /// A sword has already landed. No shot, even one still in flight,
+    /// should delay this reaction or trigger it a second time.
+    pub(super) fn melee_impact(&mut self) {
+        self.reaction.incoming = None;
+        self.reaction.fresh = false;
+    }
+
+    pub(crate) fn awaiting(&self, shot: Entity) -> Option<Vec2> {
+        (self.reaction.incoming == Some(shot)).then_some(self.last_grid)
+    }
+
+    /// Called after health was sampled, while the first pose of a hit
+    /// is still at rest. No change in health means no reaction to delay.
+    pub(crate) fn wait_for_impact(&mut self, shot: Entity) -> bool {
+        if !self.reaction.fresh || self.reaction.incoming.is_some() {
+            return false;
+        }
+        self.reaction.incoming = Some(shot);
+        true
+    }
+
+    pub(crate) fn impact(&mut self, shot: Entity, visible: bool) {
+        if self.reaction.incoming == Some(shot) {
+            self.reaction.incoming = None;
+            if !visible {
+                self.reaction.age = RESET;
+            }
+        }
+    }
+
     pub(super) fn react(
         &mut self,
         mut transform: Mut<Transform>,
@@ -146,14 +195,15 @@ impl CitizenVisual {
         use UnitType::*;
         if !matches!(
             self.kind,
-            Citizen | Scout | Infantry | Archer | MountedArcher
+            Citizen | Scout | Infantry | Archer | Cavalry | MountedArcher
         ) {
             return;
         }
+        let mounted = matches!(self.kind, Cavalry | MountedArcher);
         let shown = visible && !self.afloat() && !self.held;
-        let health = entity
-            .health
-            .filter(|_| shown && self.kind != MountedArcher);
+        // The chariot and armoured vehicles should not flex like a horse.
+        let rigid = self.vehicle() || (self.kind == MountedArcher && self.look == UnitLook::Era(1));
+        let health = entity.health.filter(|_| shown && !rigid);
         if !advanced {
             self.reaction = Reaction::new(health);
         }
@@ -173,8 +223,21 @@ impl CitizenVisual {
         };
         // Pivot at the feet. At map scale a hit moves a shoulder about
         // two pixels, a breath less than one. Children inherit both.
-        let lean = 0.048 * self.reaction.lean * hit + 0.009 * breath;
-        let height = 1. - 0.047 * hit + 0.016 * breath;
+        let (lean, height) = if mounted {
+            // The saddle dips under the rider, then rises a little as
+            // the horse takes the weight. A long stance needs less roll.
+            let t = ((self.reaction.age - 0.16) / 0.20).clamp(0., 1.);
+            let rebound = 4. * t * (1. - t);
+            (
+                0.026 * self.reaction.lean * (hit - 0.22 * rebound) + 0.009 * breath,
+                1. - 0.039 * hit + 0.011 * rebound + 0.016 * breath,
+            )
+        } else {
+            (
+                0.048 * self.reaction.lean * hit + 0.009 * breath,
+                1. - 0.047 * hit + 0.016 * breath,
+            )
+        };
         let rotation = if lean == 0. {
             Quat::IDENTITY
         } else {
@@ -192,6 +255,17 @@ impl CitizenVisual {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_eightfold_replay_still_shows_the_hit_at_thirty_fps() {
+        let mut hit = Reaction::new(Some((100, 100)));
+        let dt = 8. / 30.;
+        let mut frame = |dt| hit.sample(Some((85, 100)), 0., dt);
+        assert_eq!(frame(dt), 0.);
+        assert_eq!(frame(dt), 1.);
+        assert_eq!(frame(0.), 1.);
+        assert_eq!(frame(dt), 0.);
+    }
 
     #[test]
     fn concentrated_fire_cannot_reverse_a_brace_or_hold_it_down() {

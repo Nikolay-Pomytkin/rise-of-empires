@@ -322,9 +322,10 @@ impl CitizenAnim {
         CitizenAnim::Wreck,
     ];
     /// What every citizen sheet must have.
-    const CITIZEN: [CitizenAnim; 9] = [
+    const CITIZEN: [CitizenAnim; 10] = [
         CitizenAnim::Idle,
         CitizenAnim::Walk,
+        CitizenAnim::Attack,
         CitizenAnim::Chop,
         CitizenAnim::Mine,
         CitizenAnim::Sow,
@@ -3499,7 +3500,7 @@ mod tests {
                     .ids()
                     .all(|id| needed.contains(&id)));
             }
-            for pose in [Chop, Mine, Row] {
+            for pose in [Chop, Mine, Row, CitizenAnim::Attack] {
                 assert!(worker
                     .anim(pose)
                     .layers

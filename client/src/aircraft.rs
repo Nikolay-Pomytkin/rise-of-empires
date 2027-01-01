@@ -34,7 +34,7 @@ use crate::game_state::{GameState, PlayerCultures};
 use crate::input::SelectionState;
 use crate::iso::{grid_to_screen, screen_to_grid, TILE_H, TILE_W};
 use crate::overlays::{team_tint, TeamLayer};
-use crate::presentation::{depth, SimVisual};
+use crate::presentation::{depth, effect_step, snapshots_advanced, SimVisual};
 use crate::render::{atlas_index, layers, ArtAssets, CitizenAnim, CitizenArt, SheetAnim};
 use crate::session::SimSession;
 use crate::sound::{Cue, WorldSound};
@@ -506,10 +506,11 @@ pub(crate) fn fly(
         return;
     };
     let art = art.as_deref();
-    let dt = match state.get() {
-        GameState::InGame => time.delta_secs(),
-        _ => 0.0,
-    };
+    if session.watching() && !snapshots_advanced(&session) {
+        // Even a short jump can skip a whole squadron's last flight.
+        seen.clear();
+    }
+    let dt = effect_step(state.get(), &session, time.delta_secs());
     *clock += dt;
     let alpha = session.alpha.clamp(0.0, 1.0);
     let mut now = HashMap::with_capacity(seen.len());
@@ -925,10 +926,16 @@ pub(crate) fn bring_down(
         fog.as_ref()
             .is_some_and(|fog| !fog.shows(selection.active_player, owner, at.x, at.y))
     };
-    let dt = match state.get() {
-        GameState::InGame => time.delta_secs(),
-        _ => 0.0,
-    };
+    if session.watching() && !snapshots_advanced(&session) {
+        for (entity, _) in &shot {
+            commands.entity(entity).despawn();
+        }
+        for (entity, _) in &wrecks {
+            commands.entity(entity).despawn();
+        }
+        return;
+    }
+    let dt = effect_step(state.get(), &session, time.delta_secs());
     for (rank, (entity, mut shot)) in shot.iter_mut().enumerate() {
         // Down in the 2.3 seconds that `shot_down` takes to its crash
         // (`tools/audio/aircraft.py`).
@@ -1548,6 +1555,46 @@ mod tests {
         for part in planes.into_iter().flatten().chain(squadron.shadows) {
             assert!(world.get::<RenderLayers>(part).is_none());
         }
+    }
+
+    #[test]
+    fn replay_changes_the_speed_of_a_fall_and_drops_it_on_a_seek() {
+        let mut sky = Sky::new();
+        let at = Vec2::new(30., 0.);
+        let plane = |hp| flight(2, AirPhase::Covering, at, hp);
+        sky.root(&plane(150));
+        sky.show([plane(150)]);
+        let mut session = sky.app.world_mut().non_send_mut::<SimSession>();
+        session.watching = crate::replay::tests::short_replay().watching;
+        session.watching.as_mut().unwrap().speed = 2;
+        drop(session);
+        sky.show([plane(90)]);
+        let speed = |sky: &mut Sky| {
+            let w = sky.app.world_mut();
+            w.query::<&Shot>().single(w).unwrap().down
+        };
+        // A 50 ms frame at double speed.
+        assert!((speed(&mut sky) - 6.9).abs() < 1e-5);
+        sky.app
+            .world_mut()
+            .non_send_mut::<SimSession>()
+            .watching
+            .as_mut()
+            .unwrap()
+            .paused = true;
+        sky.app.update();
+        assert!((speed(&mut sky) - 6.9).abs() < 1e-5);
+        sky.app
+            .world_mut()
+            .non_send_mut::<SimSession>()
+            .show(WorldSnapshot::new(3), true);
+        sky.app.update();
+        assert_eq!((sky.count::<Shot>(), sky.count::<Wreck>()), (0, 0));
+        assert!(sky
+            .app
+            .world()
+            .resource::<Messages<WorldSound>>()
+            .is_empty());
     }
 
     #[test]

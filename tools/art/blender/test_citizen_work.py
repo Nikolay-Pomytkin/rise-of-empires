@@ -7,6 +7,27 @@ import os
 import sys
 
 
+def check_guard(rig, where, targets):
+    from mathutils import Vector
+
+    # The mallet is the only prop. Check the actual haft against the
+    # fingers and the free hand against the front of the chest.
+    for action, parts in rig.kits.items():
+        for part in parts:
+            for obj in (part, *part.children_recursive):
+                assert obj.hide_render == (action != "attack"), (*where, "wrong kit", action)
+    tool = rig.mallet.matrix_basis
+    targets[-1] = tool.translation, tool.to_3x3().col[0]
+    guard = targets[1][0]
+    assert guard.z > .95 and guard.x > .30 and guard.y > .05, (*where, "dropped guard")
+    for i, x in enumerate((-.166, .176)):
+        sole = rig.legs[i].matrix_basis @ rig.knees[i].matrix_basis @ rig.ankles[i].matrix_basis
+        planted = Vector((x, (2 * i - 1) * rig.HIP_Y, 0))
+        assert (sole.translation - planted).length < .0001, (*where, "foot drift")
+        assert sole.to_3x3().col[2].z > .9999, (*where, "tipped foot")
+    return tool @ Vector((.34, 0, -.11))
+
+
 def check_work(name, rig):
     from mathutils import Vector
     import woodcutting
@@ -28,10 +49,10 @@ def check_work(name, rig):
         solve(side, target, axis, pole)
 
     rig._work_arm = record
-    for action in ("chop", "mine", "sow", "reap", "saw", "hammer"):
+    for action in ("attack", "chop", "mine", "sow", "reap", "saw", "hammer"):
         axe = action == "chop" and type(rig)._chop is woodcutting.chop
         frames = woodcutting.FRAMES if axe else 18
-        path = []
+        path, strikes = [], []
         # Sample each baked pose, the halfway points and the loop seam.
         for step in range(2 * frames + 1):
             t = step / (2 * frames)
@@ -39,6 +60,10 @@ def check_work(name, rig):
             targets.clear()
             rig.pose(action, t)
             assert all(not part.hide_render for part in (*skin.values(), *fingers)), (*where, "hidden arm")
+            if action == "attack":
+                strikes.append(check_guard(rig, where, targets))
+            else:
+                assert all(part.hide_render for part in rig.mallet.children), (*where, "visible mallet")
             if axe:
                 # The early axe uses its own solver with a sliding hand.
                 shaft = rig.axe.matrix_basis
@@ -73,6 +98,10 @@ def check_work(name, rig):
         assert all(abs(a.dot(b)) > .99999 for a, b in zip(first, turns)), (name, action, "loop seam")
         assert (path[0] - path[-1]).length < .0001, (name, action, "hand drift")
         assert max((p - path[0]).length for p in path[::2]) > .01, (name, action, "frozen tool")
+        if strikes:
+            assert max(range(len(strikes)), key=lambda i: strikes[i].x) == 18, (name, "contact off frame 9")
+            assert (strikes[18] - Vector((.96, -.02, 1.07))).length < .02, (name, "miss")
+            assert strikes[10].z > 1.48 and strikes[22].z < .98, (name, "missing draw or follow-through")
     del rig._work_arm
 
 

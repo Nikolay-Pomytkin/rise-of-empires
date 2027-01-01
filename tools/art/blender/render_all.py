@@ -258,6 +258,7 @@ for _culture in ("european", *CULTURES):
 CITIZEN_ANIMS = {
     "idle": 6,
     "walk": 8,
+    "attack": 18,
     "chop": 8,
     "mine": 8,
     "sow": 8,
@@ -1175,6 +1176,7 @@ def render_sheet(out, meta, key, make_rig, anims, bounds, scale):
     # atlas. Wide thrusts fit at higher resolution in 9 × 16, while overhead
     # cuts and raised pikes need the extra height per cell.
     if key == "citizen" or key.startswith("citizen_"):
+        extra["attack"] = {"columns": 12, "fps": 27.0}
         for action in ("mine", "sow", "reap", "saw", "hammer", "chop"):
             anims[action] = 18
             extra[action] = {"columns": 12}
